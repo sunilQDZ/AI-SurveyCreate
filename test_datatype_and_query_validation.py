@@ -47,7 +47,7 @@ class TestDatatypeAndQueryValidation(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.get_json()
         self.assertFalse(data["is_valid"])
-        self.assertIn("greeting", data["message"].lower())
+        self.assertIn("please enter", data["message"].lower())
 
         # Question flow via GET query param
         res = self.client.get("/generate_question_flow?user_input=Food%20Quality")

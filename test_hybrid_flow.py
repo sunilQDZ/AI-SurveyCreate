@@ -1,3 +1,4 @@
+
 import unittest
 import json
 import os
@@ -119,7 +120,7 @@ class TestFullBackendAPIEndpoints(unittest.TestCase):
         res_greeting = self.app.post("/generate_survey", data=json.dumps({"user_input": "hyy"}), content_type="application/json")
         self.assertEqual(res_greeting.status_code, 400)
         data_g = res_greeting.get_json()
-        self.assertIn("greeting", data_g.get("message", "").lower())
+        self.assertIn("please enter", data_g.get("message", "").lower())
         def safe_print(label, text):
             cleaned = str(text or "").encode("ascii", "replace").decode("ascii")
             print(f"{label}: {cleaned}")

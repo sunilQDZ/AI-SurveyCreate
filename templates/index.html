@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8" />
   <title>Smart Survey Creator · Neon AI</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
+
 <body>
   <div class="app-shell">
     <!-- TOP BAR -->
@@ -21,7 +23,7 @@
       </div>
       <div class="user-pill">
         <span class="user-avatar">D</span>
-        <span class="user-name">Hi Mahipal</span>
+        <span class="user-name">Hi Sunil</span>
       </div>
     </header>
 
@@ -49,10 +51,7 @@
         </div>
 
         <div class="chat-input-row">
-          <input
-            id="userInput"
-            type="text"
-            autocomplete="off"
+          <input id="userInput" type="text" autocomplete="off"
             placeholder="e.g. I want a CSAT survey of education department as a customer" />
           <button id="sendBtn" class="btn btn-primary">Send</button>
           <button id="restartBtn" class="btn btn-ghost">Restart</button>
@@ -100,4 +99,5 @@
   <!-- Your existing script.js logic (the multi-question flow) -->
   <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
+
 </html>

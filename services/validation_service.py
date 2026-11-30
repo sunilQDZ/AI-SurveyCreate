@@ -4,6 +4,16 @@ import unicodedata
 from config import client, OPENAI_MODEL
 
 
+def is_non_english_script(text: str) -> bool:
+    """Return True if text contains non-Latin alphabetic characters (e.g., Hindi, Arabic, CJK, Cyrillic)."""
+    for ch in (text or ""):
+        if ch.isalpha():
+            name = unicodedata.name(ch, "")
+            if "LATIN" not in name:
+                return True
+    return False
+
+
 def is_off_topic_question(text: str) -> bool:
     clean = (text or "").strip().lower()
     if not clean:
@@ -101,6 +111,9 @@ def is_valid_input_ai(text: str) -> bool:
     if is_greeting_input(clean):
         return False
 
+    if is_non_english_script(clean):
+        return False
+
     if is_invalid_input_heuristic(clean):
         return False
 
@@ -132,6 +145,7 @@ RULES FOR `is_valid`:
   1) Random keyboard smash, gibberish, or nonsense letters (e.g., "wer", "qwer", "fdfnhndfn", "sdgsdh", "asdfgh", "zxcvb", "qwerty").
   2) Completely off-topic question or statement (e.g., "What is the weather today?", "Who is the president", "Tell me a joke").
   3) Meaningless random character sequences or non-words.
+  4) Written in a non-English language (e.g., Spanish, French, Hindi, German, etc.). Only English input is supported (common English loanwords like "Café" are fine).
 
 - Set `is_valid` to TRUE if the text is:
   1) A meaningful survey domain topic, requirement, or concept (e.g., "Customer satisfaction", "Mobile app experience", "Café feedback", "Store visit", "Education department").

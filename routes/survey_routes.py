@@ -1,19 +1,47 @@
 import re
+import openai
 from datetime import datetime
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 
-from config import client, OPENAI_MODEL, ALLOWED_SCALE_TYPES
-from utils.text_helpers import extract_json_array, extract_requested_question_count, clamp_duration, truncate_text_display
+
+from config import (
+    client, OPENAI_MODEL, ALLOWED_SCALE_TYPES,
+    DEFAULT_AUDIENCES, DEFAULT_PURPOSES, DEFAULT_TOUCHPOINTS
+)
+from utils.text_helpers import (
+    extract_json_array, extract_requested_question_count,
+    clamp_duration, estimate_survey_duration, truncate_text_display,
+    normalize_survey_type
+)
 from services.validation_service import (
     is_greeting_input, is_invalid_input, is_valid_input_ai, is_off_topic_question
 )
 from services.template_engine import (
-    enforce_survey_pattern, build_fallback_templates, infer_scale_type, get_domain_dynamic_radio_options
+    enforce_survey_pattern, ensure_template_distinctness, build_fallback_templates,
+    infer_scale_type, get_domain_dynamic_radio_options, build_clean_phrases,
+    check_raw_template_compliance, apply_question_metadata
 )
-from services.ai_service import analyze_user_input_with_openai
-from services.storage_service import save_history, save_finalized_template
+from services.ai_service import (
+    analyze_user_input_with_openai,
+    generate_dynamic_purposes_with_openai,
+    generate_dynamic_touchpoints_with_openai,
+)
+from services.storage_service import save_history, save_finalized_template, load_finalized_template
 
 survey_bp = Blueprint("survey", __name__)
+
+_SURVEY_TYPE_LABELS = {
+    "nps", "csat", "ces", "general", "general / not sure",
+    "net promoter score", "customer satisfaction", "customer effort score",
+}
+
+
+def _is_survey_type_label(text: str) -> bool:
+    """Return True if text is a survey methodology name rather than a target audience."""
+    cleaned = (text or "").strip().lower()
+    if not cleaned:
+        return False
+    return cleaned in _SURVEY_TYPE_LABELS or normalize_survey_type(cleaned) in {"nps", "csat", "ces", "general"}
 
 
 def extract_request_payload(req) -> dict:
@@ -82,58 +110,63 @@ def validate_input():
     is_invalid = not is_valid_input_ai(text) or is_off_topic_question(text)
 
     if question_id == "survey_type":
-        low = text.lower()
-        valid_types = ["nps", "csat", "ces", "general", "not sure"]
-        mapped = any(t in low for t in valid_types) or not is_invalid
+        normalized_type = normalize_survey_type(text)
+        mapped = bool(normalized_type)
         if is_greeting or not mapped:
-            msg = f"⚠️ \"{display_text}\" is a greeting." if is_greeting else f"⚠️ \"{display_text}\" is not a valid survey type."
             print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
             save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
             return jsonify({
                 "is_valid": False,
                 "input": text,
-                "message": f"{msg} Please choose one of the options below (NPS, CSAT, CES, General) or type a valid requirement.",
+                "message": "⚠️ Please choose one of the options below (NPS, CSAT, CES, General) or enter a valid survey requirement.",
                 "question": "Which type of survey would you like to create?",
                 "options": ["NPS", "CSAT", "CES", "General / Not sure"]
             })
+        print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=True")
+        save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": True})
+        return jsonify({
+            "is_valid": True,
+            "input": text,
+            "message": None,
+            "question": None,
+            "options": [],
+            "next_options": []
+        })
 
     elif question_id == "audience":
-        if is_greeting or is_invalid:
-            msg = f"⚠️ \"{display_text}\" is a greeting." if is_greeting else f"⚠️ \"{display_text}\" is not a valid target audience."
+        if is_greeting or is_invalid or _is_survey_type_label(text):
             print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
             save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
             return jsonify({
                 "is_valid": False,
                 "input": text,
-                "message": f"{msg} Please select an option below or type a valid audience (e.g., Customers, Employees, Students).",
+                "message": "⚠️ Please select an option below or enter a valid target audience (e.g., Customers, Employees, Students) — not a survey type.",
                 "question": "Who is your target audience for this survey?",
-                "options": ["Customers", "Employees", "B2B", "Clients", "Users", "Learners", "Vendors", "Parents", "General users"]
+                "options": DEFAULT_AUDIENCES
             })
 
     elif question_id == "purpose":
         if is_greeting or is_invalid:
-            msg = f"⚠️ \"{display_text}\" is a greeting." if is_greeting else f"⚠️ \"{display_text}\" is not a valid survey purpose."
             print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
             save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
             return jsonify({
                 "is_valid": False,
                 "input": text,
-                "message": f"{msg} Please enter a clear survey topic or purpose (e.g., Customer Satisfaction, Service Feedback).",
+                "message": "⚠️ Please enter a specific survey requirement or topic (e.g., Customer Satisfaction, Service Feedback).",
                 "question": "What is the main topic or purpose of this survey?",
                 "options": []
             })
 
     elif question_id == "touchpoint":
         if is_greeting or is_invalid:
-            msg = f"⚠️ \"{display_text}\" is a greeting." if is_greeting else f"⚠️ \"{display_text}\" is not a valid touchpoint."
             print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
             save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
             return jsonify({
                 "is_valid": False,
                 "input": text,
-                "message": f"{msg} Please select an option below or enter a valid channel (e.g., Website, Mobile App, Store Visit).",
+                "message": "⚠️ Please select an option below or enter a valid touchpoint or channel (e.g., Website, Mobile App, Store Visit).",
                 "question": "Which touchpoint or channel is this survey primarily about?",
-                "options": ["Website", "Mobile app", "Store visit / Branch visit", "Call center / Phone support", "Email support", "WhatsApp / Chat support", "Delivery experience", "Onboarding / Signup flow", "Billing & payments", "Other"]
+                "options": DEFAULT_TOUCHPOINTS
             })
 
     if is_greeting:
@@ -142,12 +175,34 @@ def validate_input():
         return jsonify({
             "is_valid": False,
             "input": text,
-            "message": f"⚠️ \"{display_text}\" is a greeting. Please enter a specific survey requirement or topic.",
+            "message": "⚠️ Please enter a specific survey requirement or topic.",
             "question": None,
             "options": []
         })
 
     is_valid = not is_invalid
+    next_options = []
+    if is_valid:
+        ctx_survey_type = sanitize_string(data.get("survey_type"))
+        ctx_audience = sanitize_string(data.get("audience"))
+        ctx_user_input = (
+            sanitize_string(data.get("user_input"))
+            or sanitize_string(data.get("original_user_input"))
+        )
+        if question_id == "audience":
+            next_options = generate_dynamic_purposes_with_openai(
+                survey_type=ctx_survey_type,
+                audience=text,
+                user_input=ctx_user_input,
+            )
+        elif question_id == "purpose":
+            next_options = generate_dynamic_touchpoints_with_openai(
+                survey_type=ctx_survey_type,
+                audience=ctx_audience,
+                purpose=text,
+                user_input=ctx_user_input,
+            )
+
     print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid={is_valid}")
     save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": is_valid})
     return jsonify({
@@ -155,7 +210,8 @@ def validate_input():
         "input": text,
         "message": None if is_valid else f"⚠️ \"{display_text}\" is not a valid survey topic or requirement. Please enter a meaningful input.",
         "question": None,
-        "options": []
+        "options": [],
+        "next_options": next_options,
     })
 
 
@@ -183,18 +239,19 @@ def generate_question_flow():
             {
                 "id": "audience",
                 "q": "Who is your target audience for this survey?",
-                "options": ["Customers", "Employees", "B2B", "Clients", "Users", "Learners", "Vendors", "Parents", "General users"]
+                "options": DEFAULT_AUDIENCES,
+                "allow_text_input": True
             },
             {
                 "id": "purpose",
                 "q": "What is the main topic or purpose of this survey?",
-                "options": ["Customer Feedback", "Product Quality", "Service & Support", "Overall Experience", "Pricing & Value", "Other"],
+                "options": DEFAULT_PURPOSES,
                 "allow_text_input": True
             },
             {
                 "id": "touchpoint",
                 "q": "Which touchpoint or channel is this survey primarily about?",
-                "options": ["Website", "Mobile app", "Store visit / Branch visit", "Call center / Phone support", "Email support", "WhatsApp / Chat support", "Delivery experience", "Onboarding / Signup flow", "Billing & payments", "Other"],
+                "options": DEFAULT_TOUCHPOINTS,
                 "allow_text_input": True
             }
         ]
@@ -238,7 +295,7 @@ def generate_question_flow():
         })
 
 
-    requested_type_raw = (data.get("survey_type") or "").strip().lower()
+    requested_type_raw = normalize_survey_type(data.get("survey_type")) or ""
     audience_from_payload = (data.get("audience") or "").strip()
     purpose_from_payload = (data.get("purpose") or "").strip()
     touchpoint_from_payload = (data.get("touchpoint") or "").strip()
@@ -264,11 +321,11 @@ def generate_question_flow():
     purpose = purpose_from_payload or ai_purpose
     touchpoint = touchpoint_from_payload or ai_touchpoint
 
-    if is_greeting_input(audience) or is_invalid_input(audience):
+    if audience and (is_greeting_input(audience) or is_invalid_input(audience) or _is_survey_type_label(audience)):
         audience = None
-    if is_greeting_input(purpose) or is_invalid_input(purpose):
+    if purpose and (is_greeting_input(purpose) or is_invalid_input(purpose)):
         purpose = None
-    if is_greeting_input(touchpoint) or is_invalid_input(touchpoint):
+    if touchpoint and (is_greeting_input(touchpoint) or is_invalid_input(touchpoint)):
         touchpoint = None
 
     all_detected = bool(survey_type and audience and purpose and touchpoint)
@@ -298,29 +355,49 @@ def generate_question_flow():
         aud_q = {
             "id": "audience",
             "q": "Who is your target audience for this survey?",
-            "options": ["Customers", "Employees", "B2B", "Clients", "Users", "Learners", "Vendors", "Parents", "General users"]
+            "options": list(DEFAULT_AUDIENCES),
+            "allow_text_input": True
         }
         if ai_audience_suggestion and ai_audience_suggestion not in aud_q["options"]:
             aud_q["options"].insert(0, ai_audience_suggestion)
         question_flow.append(aud_q)
 
     if not purpose:
+        if audience:
+            purpose_options = generate_dynamic_purposes_with_openai(
+                survey_type=survey_type or "",
+                audience=audience,
+                user_input=user_input,
+            )
+        else:
+            purpose_options = list(DEFAULT_PURPOSES)
         question_flow.append({
             "id": "purpose",
             "q": "What is the main topic or purpose of this survey?",
-            "options": ["Customer Feedback", "Product Quality", "Service & Support", "Overall Experience", "Pricing & Value", "Other"],
+            "options": purpose_options,
             "allow_text_input": True
         })
 
     if not touchpoint:
+        if audience or purpose:
+            touch_options = generate_dynamic_touchpoints_with_openai(
+                survey_type=survey_type or "",
+                audience=audience or "",
+                purpose=purpose or "",
+                user_input=user_input,
+                preferred_suggestion=ai_touchpoint_suggestion or ""
+            )
+        else:
+            touch_options = list(DEFAULT_TOUCHPOINTS)
+            if ai_touchpoint_suggestion and ai_touchpoint_suggestion not in touch_options:
+                touch_options.insert(0, ai_touchpoint_suggestion)
+
         touch_q = {
             "id": "touchpoint",
             "q": "Which touchpoint or channel is this survey primarily about?",
-            "options": ["Website", "Mobile app", "Store visit / Branch visit", "Call center / Phone support", "Email support", "WhatsApp / Chat support", "Delivery experience", "Onboarding / Signup flow", "Billing & payments", "Other"],
+            "options": touch_options,
             "allow_text_input": True
         }
-        if ai_touchpoint_suggestion and ai_touchpoint_suggestion not in touch_q["options"]:
-            touch_q["options"].insert(0, ai_touchpoint_suggestion)
         question_flow.append(touch_q)
 
     print(f"[ACTION: generate_question_flow] user_input='{truncate_text_display(user_input)}' all_detected={all_detected} type='{survey_type}'")
@@ -360,7 +437,7 @@ def generate_survey():
         or sanitize_string(data.get("topic"))
         or sanitize_string(data.get("input"))
     )
-    requested_type_raw = sanitize_string(data.get("survey_type")).lower()
+    requested_type_raw = normalize_survey_type(data.get("survey_type")) or ""
 
     raw_answers = data.get("answers")
     if isinstance(raw_answers, str):
@@ -374,6 +451,7 @@ def generate_survey():
     purpose = (
         sanitize_string(data.get("target_purpose"))
         or sanitize_string(data.get("survey_purpose"))
+        or sanitize_string(data.get("purpose"))
         or sanitize_string(answers.get("purpose"))
     )
     touchpoint = (
@@ -386,11 +464,11 @@ def generate_survey():
         or sanitize_string(answers.get("audience"))
     )
 
-    if is_greeting_input(purpose) or is_invalid_input(purpose):
+    if purpose and (is_greeting_input(purpose) or is_invalid_input(purpose)):
         purpose = ""
-    if is_greeting_input(touchpoint) or is_invalid_input(touchpoint):
+    if touchpoint and (is_greeting_input(touchpoint) or is_invalid_input(touchpoint)):
         touchpoint = ""
-    if is_greeting_input(audience) or is_invalid_input(audience):
+    if audience and (is_greeting_input(audience) or is_invalid_input(audience)):
         audience = ""
 
     display_input = truncate_text_display(user_input)
@@ -398,7 +476,7 @@ def generate_survey():
         if is_greeting_input(user_input):
             return jsonify({
                 "error": "Invalid input",
-                "message": f"⚠️ \"{display_input}\" is a greeting. Please enter a specific survey topic or requirement."
+                "message": "⚠️ Please enter a specific survey requirement or topic."
             }), 400
         elif user_input and is_invalid_input(user_input):
             return jsonify({
@@ -437,6 +515,7 @@ def generate_survey():
             survey_type = "general"
 
     req_count = min(10, extract_requested_question_count(user_input) or extract_requested_question_count(topic) or 5)
+    touchpoint_phrase, task_phrase = build_clean_phrases(purpose=purpose, touchpoint=touchpoint, topic_hint=topic)
     processed_templates = []
 
     prompt = f"""
@@ -444,18 +523,51 @@ You are an elite CX and Market Research AI Expert.
 Generate 3 distinct, highly tailored survey templates for the topic: "{topic}"
 Target Survey Category: "{survey_type.upper()} Survey Template".
 
+SURVEY CONTEXT (ALL QUESTIONS MUST ALIGN WITH THIS):
+- Target Audience: "{audience or 'General users'}"
+- Survey Purpose / Topic: "{purpose or topic}"
+- Primary Touchpoint / Channel: "{touchpoint or 'General experience'}"
+- Customer-Facing Touchpoint Phrase: "{touchpoint_phrase}"
+- Customer-Facing Task Phrase: "{task_phrase}"
+- Original User Request: "{user_input or topic}"
+
 RULES & STRUCTURE:
 - STRICT JSON array ONLY (no markdown fences, no conversational text).
 - Each template object MUST have: "title", "purpose", "duration", "questions".
-- "duration" MUST be around 2–2.5 minutes (e.g., "2–2.5 mins").
-- QUESTION COUNT RULE: Each template MUST contain EXACTLY {req_count} domain-specific, actionable questions (Q1 = NPS, middle questions = feedback scales, Q{req_count} = Text).
+- Name each template "title" by its focus angle (e.g. "IT Onboarding: Support & Clarity"), NEVER append "- Template 1", "- Template 2", etc.
+- QUESTION COUNT RULE: Each template MUST contain EXACTLY {req_count} domain-specific, actionable questions.
+- LANGUAGE RULE: All titles, purposes, questions, and options MUST be in English ONLY.
+- STAY FAITHFUL TO TOUCHPOINT & PURPOSE: Balance both the underlying experience/purpose ("{purpose or topic}") AND the touchpoint ("{touchpoint_phrase}"). For example, if touchpoint is a feedback/email channel (like "post-purchase email" or "post-meeting feedback"), evaluate the actual experience (the purchase, meeting, or outcomes) as well as the communication itself—do NOT write all 5 questions solely about the email or feedback form.
+- NATURAL WORDING: Never use unnatural phrases like "complete customer satisfaction" or mechanically paste the touchpoint name into generic templates. Each question must measure one clear, distinct dimension (no overlapping satisfaction or ease questions).
+- NEVER leak internal labels like "targeting {audience}" or raw topic/purpose labels like "{purpose}" verbatim into question text. Use natural phrasing like "{touchpoint_phrase}" or "{task_phrase}".
 
-QUESTION PATTERN RULES (MANDATORY):
-1. FIRST question (Position 1): MUST be an NPS recommendation scale ("scale_type": "nps", 0–10 scale).
-2. LAST question (Final Position): MUST be an open-ended feedback question ("scale_type": "text").
-3. Template MUST contain EXACTLY ONE NPS question (at Position 1).
-4. Template MUST contain EXACTLY ONE Text question (at Final Position).
-5. Middle questions (Positions 2 to len-1): MUST be a randomized, varied mix of scale types selected from ["rating", "csat", "ces", "radio", "mcq", "matrix"]. DO NOT use "nps" or "text" in middle questions.
+QUESTION PATTERN & SEMANTIC RULES (MANDATORY):
+1. FIRST question (Position 1) MUST match the selected survey_type:
+   - If target category is CSAT: Q1 MUST be "csat" (1–5 scale, e.g. "How satisfied are you with your overall experience of {touchpoint_phrase}?").
+   - If target category is CES: Q1 MUST be "ces" (1–7 scale, e.g. "How easy was it to {task_phrase}?").
+   - If target category is NPS: Q1 MUST be "nps" (0–10 scale) explicitly naming the company, products, or services as the recommendation target (e.g. "Based on your overall experience with our company, how likely are you to recommend our products or services to a friend or colleague?"). NEVER ask respondents to recommend an email or feedback form.
+   - If target category is General: Q1 MUST be "csat" (1–5 scale, e.g. "How satisfied are you with your overall experience of {touchpoint_phrase}?") followed by balanced mixed middle questions ("rating", "csat", "ces", "radio", "mcq", "matrix")—do NOT include any "nps" question.
+2. LAST question (Final Position) MUST be "text" matching the survey_type:
+   - CSAT: "What is the main reason for your satisfaction rating?"
+   - CES: "What made completing your task easy or difficult?"
+   - NPS: "What is the main reason for your recommendation score?"
+   - General: general-purpose open-ended feedback (e.g., T1: "What is the main reason for your overall satisfaction rating?", T2: "Which aspect of the experience needs the most improvement?", T3: "What one change would most improve your experience?").
+3. MIDDLE QUESTIONS (Positions 2 to len-1):
+   - For NPS: focus on trust, reliability, expectations, service quality, and improvement—do NOT automatically insert a CSAT question unless it genuinely fits.
+   - For CSAT: focus on specific satisfaction dimensions, clarity, quality, and issues.
+   - For CES: focus on effort, ease, friction points, and blockers.
+   - MUST be a varied mix from ["rating", "csat", "ces", "radio", "mcq", "matrix"]. DO NOT use "nps" or "text" in middle questions.
+4. TYPE-WORDING AGREEMENT:
+   - "How satisfied..." -> ALWAYS "csat" (never "rating").
+   - "How easy..." -> ALWAYS "ces".
+   - "How would you rate..." -> "rating".
+   - Any question asking which issues/problems were encountered -> MUST be "mcq" (multi-select) ending with "(Select all that apply)" and 4-5 mutually exclusive options ending with "None".
+5. DIVERSITY — THREE GENUINELY DIFFERENT SURVEY APPROACHES:
+   - Template 1 ("Overall Experience"): Focus on general satisfaction, overall quality, customer expectations, and recommendation.
+   - Template 2 ("Quality Assessment"): Focus on diagnostic attributes, reliability/clarity, specific defects or issues ("mcq"), and consistency.
+   - Template 3 ("Feedback and Improvement"): Focus on ease of use, missing features/gaps, areas of dissatisfaction, and actionable improvement.
+   - Include `"approach"` on each template ("Overall Experience", "Quality Assessment", or "Feedback and Improvement").
+   - No duplicate overall questions inside one template, and make the middle questions genuinely distinct across all 3 templates.
 
 QUESTION FORMAT:
 - Each question object must have:
@@ -468,7 +580,7 @@ QUESTION FORMAT:
     try:
         resp = client.chat.completions.create(
             model=OPENAI_MODEL,
-            timeout=15,
+            timeout=25,
             messages=[
                 {"role": "system", "content": "You are an elite CX Survey AI Architect. Output a valid JSON array of templates ONLY. No explanations."},
                 {"role": "user", "content": prompt}
@@ -482,6 +594,12 @@ QUESTION FORMAT:
         except Exception as e:
             print("[WARNING] extract_json_array failed:", e)
             templates = []
+    except openai.OpenAIError as e:
+        print("[ERROR] OpenAI API service error during generate_survey:", e)
+        return jsonify({
+            "error": "Service Unavailable",
+            "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"
+        }), 503
     except Exception as e:
         print("Generate survey error:", e)
         templates = []
@@ -515,7 +633,8 @@ QUESTION FORMAT:
                     if s:
                         options_clean.append(s)
 
-            detected = infer_scale_type(question_text)
+            raw_scale = (q.get("scale_type") or "").strip().lower() if isinstance(q, dict) else ""
+            detected = raw_scale if raw_scale in ALLOWED_SCALE_TYPES else infer_scale_type(question_text)
             scale = detected if detected in ALLOWED_SCALE_TYPES else "rating"
 
             q_obj = {
@@ -533,10 +652,40 @@ QUESTION FORMAT:
         t["questions"] = cleaned_questions
         processed_templates.append(t)
 
+    raw_checks = [check_raw_template_compliance(t, survey_type=survey_type) for t in processed_templates]
+    raw_pass = sum(1 for c in raw_checks if c["all_passed"])
+    print(f"[PRE-ENFORCEMENT] raw_pass={raw_pass}/{len(raw_checks)} details={raw_checks}")
+    try:
+        current_app.config["LAST_PRE_ENFORCEMENT_COMPLIANCE"] = raw_checks
+    except RuntimeError:
+        pass
+
     processed_templates = [
-        enforce_survey_pattern(t, topic_hint=topic, default_max=req_count)
+        enforce_survey_pattern(
+            t,
+            topic_hint=topic,
+            default_max=req_count,
+            survey_type=survey_type,
+            touchpoint_phrase=touchpoint_phrase,
+            task_phrase=task_phrase,
+            purpose=purpose,
+            audience=audience,
+            touchpoint=touchpoint,
+        )
         for t in processed_templates
     ]
+    processed_templates = ensure_template_distinctness(
+        processed_templates,
+        touchpoint_phrase=touchpoint_phrase,
+        task_phrase=task_phrase,
+        topic_hint=topic,
+        survey_type=survey_type,
+        purpose=purpose,
+        audience=audience,
+        touchpoint=touchpoint,
+    )
+    for t in processed_templates:
+        t["duration"] = estimate_survey_duration(t.get("questions", []))
 
     print(f"[ACTION: generate_survey] user_input='{truncate_text_display(user_input)}' topic='{truncate_text_display(topic)}' survey_type='{survey_type}' templates_count={len(processed_templates)}")
     save_history({
@@ -571,7 +720,7 @@ def generate_more_surveys():
 
     display_focus = truncate_text_display(focus_area)
     if is_greeting_input(focus_area):
-        return jsonify({"error": "Invalid focus_area", "message": f"⚠️ \"{display_focus}\" is a greeting. Please enter a specific focus area or requirement (e.g., Customer Satisfaction, Pricing)."}), 400
+        return jsonify({"error": "Invalid focus_area", "message": "⚠️ Please enter a specific focus area or requirement (e.g., Customer Satisfaction, Pricing)."}), 400
 
     if not is_valid_input_ai(focus_area) or is_off_topic_question(focus_area):
         return jsonify({"error": "Invalid focus_area", "message": f"⚠️ \"{display_focus}\" is not a valid focus area. Please enter a clear requirement (e.g., Customer Satisfaction, 7 questions, Pricing)."}), 400
@@ -603,7 +752,7 @@ def generate_more_surveys():
         detected_purpose = detected_purpose or ai_re.get("purpose") or ""
         detected_touchpoint = detected_touchpoint or ai_re.get("touchpoint") or ""
 
-    survey_type = (data.get("survey_type") or "").strip().lower()
+    survey_type = normalize_survey_type(data.get("survey_type")) or ""
     if survey_type not in ["nps", "csat", "ces", "general"]:
         survey_type = (detected_survey_type or "general").lower()
 
@@ -622,6 +771,11 @@ def generate_more_surveys():
         or extract_requested_question_count(original_user_input)
         or 5
     )
+    touchpoint_phrase, task_phrase = build_clean_phrases(
+        purpose=detected_purpose or focus_area,
+        touchpoint=detected_touchpoint,
+        topic_hint=base_topic,
+    )
 
     prompt = f"""
 You are an elite CX Survey AI Specialist.
@@ -631,39 +785,37 @@ CONTEXT FROM FIRST GENERATION:
 - Target Survey Category: "{survey_type.upper()} Survey Template"
 - Target Audience: "{detected_audience or 'N/A'}"
 - Primary Touchpoint: "{detected_touchpoint or 'N/A'}"
+- Customer-Facing Touchpoint Phrase: "{touchpoint_phrase}"
+- Customer-Facing Task Phrase: "{task_phrase}"
 
 NEW FOCUS AREA / REFINEMENT INSTRUCTION:
 "{focus_area}"
 
 YOUR TASK:
-Generate 3 distinct, high-quality survey templates that:
+Generate 3 distinct, high-quality survey templates in English ONLY that:
 1. Maintain the overall survey category ({survey_type.upper()}).
 2. Focus specifically on the requested focus area: "{focus_area}".
-3. Keep questions relevant to the target audience ({detected_audience}) and touchpoint ({detected_touchpoint}).
+3. Keep questions relevant to the target audience ({detected_audience}) and touchpoint ({touchpoint_phrase}).
+4. Name each "title" by its focus angle (NEVER append "- Template 1", "- Template 2", etc.) and NEVER leak internal strings like "targeting {detected_audience}".
 
-QUESTION PATTERN RULES (MANDATORY):
-1. FIRST question (Position 1): MUST be an NPS recommendation scale ("scale_type": "nps", 0–10 scale).
-2. LAST question (Final Position): MUST be an open-ended feedback question ("scale_type": "text").
-3. Template MUST contain EXACTLY ONE NPS question (at Position 1).
-4. Template MUST contain EXACTLY ONE Text question (at Final Position).
-5. Middle questions (Positions 2 to len-1): MUST be a randomized, varied mix of scale types selected from ["rating", "csat", "ces", "radio", "mcq", "matrix"]. DO NOT use "nps" or "text" in middle questions.
+QUESTION PATTERN & SEMANTIC RULES (MANDATORY):
+1. FIRST question (Position 1): MUST match {survey_type.upper()} ("csat" 1–5 for CSAT, "ces" 1–7 for CES, "nps" 0–10 for NPS/General).
+2. LAST question (Final Position): MUST be "text" asking the reason for the rating/effort/recommendation score.
+3. Middle questions (Positions 2 to len-1): MUST be a varied mix from ["rating", "csat", "ces", "radio", "mcq", "matrix"]. DO NOT use "nps" or "text" in middle questions.
+4. TYPE-WORDING AGREEMENT & OPTIONS:
+   - "How satisfied..." -> ALWAYS "csat" (never "rating").
+   - "How easy..." -> ALWAYS "ces".
+   - Any issues/problems question -> MUST be "mcq" ending with "(Select all that apply)" and mutually exclusive options ending with "None".
 
 OUTPUT FORMAT:
 - Output a STRICT JSON array ONLY of 3 template objects.
-- Each template object MUST have:
-  - "title": descriptive title including the focus area (e.g. "{survey_type.upper()} Survey - {focus_area.title()}")
-  - "purpose": clear description of what this template evaluates
-  - "duration": "2–2.5 mins"
-  - "questions": array of EXACTLY {req_count} question objects:
-      - "question": clear text
-      - "scale_type": one of ["nps","csat","ces","rating","text","radio","mcq","matrix","file"]
-      - "options": list of choices for radio/mcq types
+- Each template object MUST have: "title", "purpose", "duration", and "questions" (array of EXACTLY {req_count} question objects with "question", "scale_type", and "options" for radio/mcq).
 """
 
     try:
         resp = client.chat.completions.create(
             model=OPENAI_MODEL,
-            timeout=15,
+            timeout=25,
             messages=[
                 {"role": "system", "content": "You are a CX Survey AI Architect. Respond with a strict JSON array of templates ONLY."},
                 {"role": "user", "content": prompt}
@@ -677,6 +829,12 @@ OUTPUT FORMAT:
         except Exception as ex:
             print("[ERROR] extract_json_array failed in generate_more_surveys:", ex)
             templates = []
+    except openai.OpenAIError as e:
+        print("[ERROR] OpenAI API service error during generate_more_surveys:", e)
+        return jsonify({
+            "error": "Service Unavailable",
+            "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"
+        }), 503
     except Exception as e:
         print("[ERROR] OpenAI generate_more_surveys call failed:", e)
         templates = []
@@ -686,12 +844,26 @@ OUTPUT FORMAT:
         templates = build_fallback_templates(survey_type, focus_area or original_user_input)
 
     templates = [
-        enforce_survey_pattern(t, topic_hint=focus_area or original_user_input, default_max=req_count)
+        enforce_survey_pattern(
+            t,
+            topic_hint=focus_area or original_user_input,
+            default_max=req_count,
+            survey_type=survey_type,
+            touchpoint_phrase=touchpoint_phrase,
+            task_phrase=task_phrase,
+        )
         for t in templates
     ]
+    templates = ensure_template_distinctness(
+        templates,
+        touchpoint_phrase=touchpoint_phrase,
+        task_phrase=task_phrase,
+        topic_hint=base_topic or focus_area,
+        survey_type=survey_type,
+    )
 
     for t in templates:
-        t["duration"] = clamp_duration(t.get("duration"))
+        t["duration"] = estimate_survey_duration(t.get("questions", []))
 
     print(f"[ACTION: generate_more_surveys] focus_area='{truncate_text_display(focus_area)}' survey_type='{survey_type}' count={len(templates)}")
     save_history({
@@ -744,7 +916,7 @@ def customize_selected_template():
     if focus_area:
         display_focus = truncate_text_display(focus_area)
         if is_greeting_input(focus_area):
-            return jsonify({"error": "Invalid focus_area", "message": f"⚠️ \"{display_focus}\" is a greeting. Please enter a specific focus area or requirement (e.g., Customer Satisfaction, Pricing)."}), 400
+            return jsonify({"error": "Invalid focus_area", "message": "⚠️ Please enter a specific focus area or requirement (e.g., Customer Satisfaction, Pricing)."}), 400
 
         if not is_valid_input_ai(focus_area) or is_off_topic_question(focus_area):
             return jsonify({"error": "Invalid focus_area", "message": f"⚠️ \"{display_focus}\" is not a valid focus area. Please enter a clear requirement (e.g., Customer Satisfaction, 7 questions, Pricing)."}), 400
@@ -805,6 +977,87 @@ def customize_selected_template():
     )
 
     ai_questions_added = False
+
+    if action == "regenerate_question":
+        q_idx_raw = data.get("question_index")
+        q_num_raw = data.get("q_num")
+        target_idx = None
+        if q_idx_raw is not None and str(q_idx_raw).isdigit():
+            target_idx = int(q_idx_raw)
+        elif q_num_raw is not None and str(q_num_raw).isdigit():
+            target_idx = int(q_num_raw) - 1
+
+        if target_idx is None or target_idx < 0 or target_idx >= len(questions):
+            return jsonify({"error": "Invalid question index", "message": "⚠️ Invalid question index to regenerate."}), 400
+
+        cur_q = questions[target_idx]
+        cur_scale = (cur_q.get("scale_type") or "rating").lower()
+        existing_texts = [q.get("question", "") for i, q in enumerate(questions) if i != target_idx]
+        regen_context = focus_area or selected.get("purpose") or title
+
+        regen_prompt = f"""
+Regenerate ONE fresh, concise English survey question to replace Question {target_idx + 1} in this survey:
+- Survey Title: "{title}"
+- Context / Topic: "{regen_context}"
+- Required scale_type: "{cur_scale}"
+- Existing questions to NOT repeat: {existing_texts}
+
+RULES:
+- Output ONLY a JSON object: {{"question": "...", "scale_type": "{cur_scale}"{', "options": ["...", "...", "...", "..."]' if cur_scale in ['radio', 'mcq'] else ''}}}
+- If scale_type is "csat", include "satisfied". If "ces", start with "How easy...". If "nps", ask 0-10 recommendation. If "text", ask for the main reason/feedback.
+- If "mcq", include 4-5 mutually exclusive options ending with "None" and end question with "(Select all that apply)".
+"""
+        new_q_obj = None
+        try:
+            import json as _json
+            r_resp = client.chat.completions.create(
+                model=OPENAI_MODEL,
+                timeout=12,
+                messages=[
+                    {"role": "system", "content": "Output a single JSON object ONLY."},
+                    {"role": "user", "content": regen_prompt},
+                ],
+                temperature=0.7,
+                max_tokens=200,
+            )
+            r_content = r_resp.choices[0].message.content.strip()
+            m_obj = re.search(r"\{.*\}", r_content, re.DOTALL)
+            if m_obj:
+                parsed = _json.loads(m_obj.group())
+                if isinstance(parsed, dict) and parsed.get("question"):
+                    new_q_obj = {
+                        "question": str(parsed["question"]).strip(),
+                        "scale_type": cur_scale,
+                    }
+                    if cur_scale in ["radio", "mcq"] and isinstance(parsed.get("options"), list):
+                        new_q_obj["options"] = [str(o).strip() for o in parsed["options"] if str(o).strip()]
+        except Exception as e:
+            print("[WARNING] Individual question regeneration failed:", e)
+
+        if not new_q_obj:
+            new_q_obj = {
+                "question": f"How satisfied are you with your experience regarding {regen_context}?" if cur_scale == "csat"
+                else f"How easy was it to navigate {regen_context}?" if cur_scale == "ces"
+                else f"How would you rate {regen_context}?",
+                "scale_type": cur_scale,
+            }
+
+        apply_question_metadata(new_q_obj, topic=regen_context)
+        questions[target_idx] = new_q_obj
+        selected["questions"] = questions
+        selected["duration"] = estimate_survey_duration(questions)
+        save_history({
+            "timestamp": datetime.now().isoformat(),
+            "action": "regenerate_question",
+            "choice": choice,
+            "question_index": target_idx,
+            "selected_template": selected,
+        })
+        return jsonify({
+            "message": f"🔄 Regenerated Question {target_idx + 1}.",
+            "selected_template": selected,
+            "regenerated_index": target_idx,
+        })
 
     if action in ["add", "remove"]:
         if action == "add":
@@ -885,6 +1138,12 @@ def customize_selected_template():
                     for q in content.split("\n") if q.strip()
                 ]
 
+            except openai.OpenAIError as e:
+                print("[ERROR] OpenAI API service error during add customization:", e)
+                return jsonify({
+                    "error": "Service Unavailable",
+                    "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"
+                }), 503
             except Exception as e:
                 print(f"[WARNING] AI question generation failed (add): {e}")
                 ai_questions = [
@@ -920,6 +1179,7 @@ def customize_selected_template():
                 q_obj = {"question": q, "scale_type": scale}
                 if scale in ["radio", "mcq"]:
                     q_obj["options"] = get_domain_dynamic_radio_options(q, clean_topic)
+                apply_question_metadata(q_obj, topic=clean_topic)
 
                 new_qs.append(q_obj)
 
@@ -1005,6 +1265,7 @@ def customize_selected_template():
                 selected["questions"] = questions
                 selected = enforce_survey_pattern(selected, topic_hint=title, default_max=len(questions))
                 questions = selected.get("questions", [])
+                selected["duration"] = estimate_survey_duration(questions)
 
             return jsonify({
                 "message": f"[DELETED] Successfully removed question(s) {', '.join(removed_labels)}.",
@@ -1025,8 +1286,10 @@ def customize_selected_template():
                     questions[idx]["scale_type"] = new_scale
                     if new_scale == "radio" and not questions[idx].get("options"):
                         questions[idx]["options"] = ["Yes", "No", "Not sure"]
+                    apply_question_metadata(questions[idx], topic=title)
 
     selected["questions"] = questions
+    selected["duration"] = estimate_survey_duration(questions)
 
     if ai_questions_added:
         customization_qs = [{
@@ -1081,6 +1344,26 @@ def finalize_template():
     if not final_template or not isinstance(final_template, dict):
         return jsonify({"error": "Missing or invalid final_template", "message": "⚠️ Please select a template first to finalize."}), 400
 
+    final_qs = final_template.get("questions")
+    if not isinstance(final_qs, list) or len(final_qs) == 0:
+        return jsonify({"error": "Empty questions", "message": "⚠️ Template must contain at least one valid question before finalizing."}), 400
+
+    for idx, q in enumerate(final_qs):
+        if not isinstance(q, dict) or not (q.get("question") or "").strip():
+            return jsonify({"error": "Malformed question", "message": f"⚠️ Question {idx + 1} is empty or malformed."}), 400
+        q_st = (q.get("scale_type") or "").strip().lower()
+        if q_st not in ALLOWED_SCALE_TYPES:
+            return jsonify({"error": "Invalid scale_type", "message": f"⚠️ Question {idx + 1} has invalid scale_type '{q_st}'."}), 400
+        if q_st in ["radio", "mcq"]:
+            opts = q.get("options")
+            if not isinstance(opts, list) or len([o for o in opts if str(o).strip()]) < 2:
+                return jsonify({"error": "Invalid options", "message": f"⚠️ Question {idx + 1} ({q_st}) must have at least 2 valid options."}), 400
+
+    if (final_qs[0].get("scale_type") or "").lower() not in ["nps", "csat", "ces"]:
+        return jsonify({"error": "Invalid Q1 primary metric", "message": "⚠️ First question must be NPS, CSAT, or CES."}), 400
+    if len(final_qs) >= 2 and (final_qs[-1].get("scale_type") or "").lower() != "text":
+        return jsonify({"error": "Missing Text final question", "message": "⚠️ Final question must be open-ended text."}), 400
+
     template_id, file_path = save_finalized_template(final_template)
     print(f"[ACTION: finalize_template] template_id='{template_id}' path='{file_path}'")
 
@@ -1089,6 +1372,25 @@ def finalize_template():
         "template_id": template_id,
         "path": file_path
     })
+
+
+@survey_bp.route("/finalized_template/<template_id>", methods=["GET"])
+def get_finalized_template(template_id: str):
+    tpl, err = load_finalized_template(template_id)
+    if err == "not_found":
+        return jsonify({
+            "error": "Template not found",
+            "message": f"Finalized template '{template_id}' does not exist."
+        }), 404
+    if err == "corrupted":
+        return jsonify({
+            "error": "Corrupted template",
+            "message": f"Finalized template '{template_id}' is malformed or unreadable."
+        }), 500
+    return jsonify({
+        "template_id": template_id,
+        "template": tpl
+    }), 200
 
 
 

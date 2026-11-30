@@ -202,7 +202,7 @@ class TestAllAPIsAndEdgeCases(unittest.TestCase):
             "templates": [mock_template]
         })
         self.assertEqual(res.status_code, 400)
-        self.assertIn("greeting", res.get_json()["message"].lower())
+        self.assertIn("please enter", res.get_json()["message"].lower())
 
         # Focus area gibberish check -> 400
         res = self.client.post("/customize_selected_template", json={
@@ -381,6 +381,45 @@ class TestAllAPIsAndEdgeCases(unittest.TestCase):
         data = res.get_json()
         self.assertEqual(data["message"], "Template finalized successfully.")
 
+    # ============================================
+    # 7. SERVICE UNAVAILABLE & 500/503 ERROR HANDLERS
+    # ============================================
+    def test_service_unavailable_error_handlers(self):
+        """Test 500 and 503 HTTP error handlers return the expected Service Unavailable message."""
+        from werkzeug.exceptions import InternalServerError, ServiceUnavailable
+        from routes.main_routes import internal_server_error, service_unavailable_error
+
+        with app.app_context():
+            res_500, code_500 = internal_server_error(InternalServerError())
+            self.assertEqual(code_500, 500)
+            self.assertEqual(res_500.get_json()["message"], "Sorry, I encountered an error. Please try again. (Service Unavailable)")
+
+            res_503, code_503 = service_unavailable_error(ServiceUnavailable())
+            self.assertEqual(code_503, 503)
+            self.assertEqual(res_503.get_json()["message"], "Sorry, I encountered an error. Please try again. (Service Unavailable)")
+
+
+
+    def test_openai_service_unavailable_api_response(self):
+        """Test that API endpoints return HTTP 503 and proper JSON message when OpenAI service is unavailable."""
+        from unittest.mock import patch
+        import openai
+
+        with patch("config.client.chat.completions.create", side_effect=openai.APIConnectionError(request=None)):
+            res = self.client.post("/generate_survey", json={"user_input": "Customer Satisfaction"})
+            self.assertEqual(res.status_code, 503)
+            data = res.get_json()
+            self.assertEqual(data["error"], "Service Unavailable")
+            self.assertEqual(data["message"], "Sorry, I encountered an error. Please try again. (Service Unavailable)")
+
+            res_more = self.client.post("/generate_more_surveys", json={"focus_area": "Pricing"})
+            self.assertEqual(res_more.status_code, 503)
+            data_more = res_more.get_json()
+            self.assertEqual(data_more["error"], "Service Unavailable")
+            self.assertEqual(data_more["message"], "Sorry, I encountered an error. Please try again. (Service Unavailable)")
+
 
 if __name__ == "__main__":
     unittest.main()
+
+

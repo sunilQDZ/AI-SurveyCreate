@@ -59,14 +59,25 @@ async function apiPost(url, payload) {
       body: JSON.stringify(payload || {}),
     });
     const data = await res.json();
-    if (!res.ok && data && !data.error) {
-      data.error = `HTTP ${res.status}`;
+    if (!res.ok) {
+      if (res.status === 503 || res.status === 500) {
+        return {
+          error: "Service Unavailable",
+          message: "Sorry, I encountered an error. Please try again. (Service Unavailable)"
+        };
+      }
+      if (data && !data.error) {
+        data.error = `HTTP ${res.status}`;
+      }
     }
     return data;
   } catch (err) {
-    appendMessage("⚠️ Network or server error.", "bot");
+    appendMessage("Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
     console.error("API Error:", err);
-    return { error: "network", message: "⚠️ Network or server error. Please check your connection." };
+    return {
+      error: "Service Unavailable",
+      message: "Sorry, I encountered an error. Please try again. (Service Unavailable)"
+    };
   }
 }
 
@@ -118,11 +129,13 @@ function normalizeTemplate(t) {
   return {
     title: t.title || "Untitled Template",
     purpose: t.purpose || "",
-    // 🔹 default duration like screenshot
-    duration: t.duration || "2–2.5 mins",
+    approach: t.approach || "",
+    duration: t.duration || "~2 mins",
     questions: (t.questions || []).map((q) => ({
       question: q.question || q.text || "",
       scale_type: formatScaleTypeLabel(q.scale_type || "text"),
+      scale_range: q.scale_range || "",
+      scale_labels: q.scale_labels || null,
       options: Array.isArray(q.options) ? q.options : []
     })),
   };
@@ -196,7 +209,7 @@ async function startFlow(text) {
     });
 
     if (resp.error) {
-      appendMessage(resp.message || resp.invalid_message || "⚠️ Something went wrong. Please try again.", "bot");
+      appendMessage(resp.message || resp.invalid_message || "Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
       return;
     }
 
@@ -270,11 +283,13 @@ function setupFullQuestionReview(resp) {
       {
         id: "audience",
         text: "Who is your target audience for this survey?",
-        options: ["Customers", "Employees", "B2B", "Clients", "Users", "Learners", "Vendors", "Parents", "General users"],
+        options: ["Customers", "Users", "Employees", "B2B Clients", "Students / Learners", "Patients", "Vendors / Partners", "Other"],
+        allow_text: true,
       },
       {
         id: "purpose",
         text: "What is the main topic or purpose of this survey?",
+        options: ["Overall Experience", "Product Quality", "Service & Support", "Pricing & Value", "Onboarding / First-Time Use", "Other"],
         allow_text: true,
       },
       {
@@ -293,6 +308,45 @@ function setupFullQuestionReview(resp) {
 // ===============================
 // ASK NEXT QUESTION
 // ===============================
+function renderQuestionOptionsBox(options) {
+  const box = document.createElement("div");
+  box.className = "msg options-list bot";
+
+  const optDiv = document.createElement("div");
+  optDiv.className = "options";
+
+  const other = document.createElement("input");
+  other.type = "text";
+  other.placeholder = "Type your answer…";
+  other.className = "input-inline";
+  other.id = "inlineQ";
+  other.onkeydown = (e) => {
+    if (e.key === "Enter" && other.value.trim()) {
+      handleAnswer(other.value.trim());
+    }
+  };
+
+  options.forEach((op) => {
+    const b = document.createElement("button");
+    b.className = "chip";
+    b.textContent = op;
+    b.onclick = () => {
+      if (op.trim().toLowerCase() === "other") {
+        other.placeholder = "Please specify your answer…";
+        other.focus();
+      } else {
+        handleAnswer(op);
+      }
+    };
+    optDiv.appendChild(b);
+  });
+
+  box.appendChild(optDiv);
+  box.appendChild(other);
+  chatEl.appendChild(box);
+  chatEl.scrollTop = chatEl.scrollHeight;
+}
+
 function askNextQuestion() {
   clearInlineInputs();
 
@@ -305,35 +359,7 @@ function askNextQuestion() {
 
   // Options present → show chips + optional free text
   if (Array.isArray(q.options) && q.options.length) {
-    const box = document.createElement("div");
-    box.className = "msg options-list bot";
-
-    const optDiv = document.createElement("div");
-    optDiv.className = "options";
-
-    q.options.forEach((op) => {
-      const b = document.createElement("button");
-      b.className = "chip";
-      b.textContent = op;
-      b.onclick = () => handleAnswer(op);
-      optDiv.appendChild(b);
-    });
-
-    const other = document.createElement("input");
-    other.type = "text";
-    other.placeholder = "Type your answer…";
-    other.className = "input-inline";
-    other.id = "inlineQ";
-    other.onkeydown = (e) => {
-      if (e.key === "Enter" && other.value.trim()) {
-        handleAnswer(other.value.trim());
-      }
-    };
-
-    box.appendChild(optDiv);
-    box.appendChild(other);
-    chatEl.appendChild(box);
-    chatEl.scrollTop = chatEl.scrollHeight;
+    renderQuestionOptionsBox(q.options);
   } else {
     // Free text only
     const box = document.createElement("div");
@@ -361,35 +387,7 @@ function repromptCurrentQuestion() {
   appendMessage(`❓ ${escapeHtml(q.text)}`, "bot");
 
   if (Array.isArray(q.options) && q.options.length) {
-    const box = document.createElement("div");
-    box.className = "msg options-list bot";
-
-    const optDiv = document.createElement("div");
-    optDiv.className = "options";
-
-    q.options.forEach((op) => {
-      const b = document.createElement("button");
-      b.className = "chip";
-      b.textContent = op;
-      b.onclick = () => handleAnswer(op);
-      optDiv.appendChild(b);
-    });
-
-    const other = document.createElement("input");
-    other.type = "text";
-    other.placeholder = "Type your answer…";
-    other.className = "input-inline";
-    other.id = "inlineQ";
-    other.onkeydown = (e) => {
-      if (e.key === "Enter" && other.value.trim()) {
-        handleAnswer(other.value.trim());
-      }
-    };
-
-    box.appendChild(optDiv);
-    box.appendChild(other);
-    chatEl.appendChild(box);
-    chatEl.scrollTop = chatEl.scrollHeight;
+    renderQuestionOptionsBox(q.options);
   } else {
     const box = document.createElement("div");
     box.className = "msg input-inline bot";
@@ -422,10 +420,14 @@ async function handleAnswer(ans) {
   const key = q.id || q.text || `q${currentQuestionIndex + 1}`;
   const idLower = (q.id || "").toLowerCase();
 
-  // Validate answer using backend API
+  // Validate answer using backend API (also returns dynamic next_options when applicable)
   const validation = await apiPost("/validate_input", {
     text: val,
-    question_id: idLower
+    question_id: idLower,
+    survey_type: surveyContext.survey_type || "",
+    audience: surveyContext.audience || "",
+    purpose: surveyContext.purpose || "",
+    user_input: originalUserInput || collectedAnswers.original_user_input || ""
   });
 
   if (validation.is_valid === false) {
@@ -461,6 +463,10 @@ async function handleAnswer(ans) {
   if (currentQuestionIndex >= questionFlow.length) {
     generateSurvey();
   } else {
+    const nextQ = questionFlow[currentQuestionIndex];
+    if (nextQ && Array.isArray(validation.next_options) && validation.next_options.length > 0) {
+      nextQ.options = validation.next_options;
+    }
     askNextQuestion();
   }
 }
@@ -495,22 +501,23 @@ async function generateSurvey() {
     const tplsList = res.surveys || res.templates || [];
 
     if ((res.error || res.message) && !tplsList.length) {
-      appendMessage(res.message || res.error || "⚠️ Could not generate templates. Try rephrasing your request.", "bot");
+      appendMessage(res.message || res.error || "Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
       return;
     }
 
     if (!tplsList.length) {
-      appendMessage("⚠️ Could not generate templates. Try rephrasing your request.", "bot");
+      appendMessage("Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
       return;
     }
 
     storedTemplates = tplsList.map(normalizeTemplate);
+    selectedTemplateIndex = null;
     renderTemplates();
 
     previewSubtitle.textContent = `${storedTemplates.length} templates`;
     customizeBtn.disabled = false;
     generateMoreBtn.disabled = false;
-    finalizeBtn.disabled = false;
+    finalizeBtn.disabled = true;
   } finally {
     isGenerating = false;
     if (sendBtn) sendBtn.disabled = false;
@@ -518,28 +525,62 @@ async function generateSurvey() {
 }
 
 // ===============================
-// RENDER TEMPLATES (screenshot-style format)
+// INDIVIDUAL QUESTION REGENERATION
+// ===============================
+async function regenerateSingleQuestion(tplIdx, qIdx, btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "…";
+  }
+  try {
+    const res = await apiPost("/customize_selected_template", {
+      templates: storedTemplates,
+      choice: `Template ${tplIdx + 1}`,
+      action: "regenerate_question",
+      question_index: qIdx
+    });
+    if (res && res.selected_template) {
+      storedTemplates[tplIdx] = normalizeTemplate(res.selected_template);
+      renderTemplates();
+      appendMessage(`🔄 Regenerated Q${qIdx + 1} in Template ${tplIdx + 1}.`, "bot");
+    } else {
+      appendMessage("⚠️ Could not regenerate that question. Please try again.", "bot");
+    }
+  } catch (e) {
+    appendMessage("⚠️ Error regenerating question.", "bot");
+  }
+}
+
+// ===============================
+// RENDER TEMPLATES
 // ===============================
 function renderTemplates() {
   templateList.innerHTML = "";
+  const defaultApproaches = ["Overall Experience", "Quality Assessment", "Feedback & Improvement"];
 
   storedTemplates.forEach((tpl, idx) => {
     const card = document.createElement("div");
     const isSelected = selectedTemplateIndex === idx;
     card.className = `template-card ${isSelected ? "selected" : ""}`;
+    const approachLabel = tpl.approach || defaultApproaches[idx] || "Custom Focus";
+    const qCount = Array.isArray(tpl.questions) ? tpl.questions.length : 0;
 
-    // questions as ordered list like screenshot
     const questionsHtml = `
       <ol class="question-list">
-        ${tpl.questions.map((q) => {
-      const typeLabel = formatScaleTypeLabel(q.scale_type);
+        ${tpl.questions.map((q, qIdx) => {
+      const st = (q.scale_type || "rating").toUpperCase();
+      const rangeBadge = q.scale_range ? ` ${q.scale_range}` : "";
+      const typeBadge = `${st}${rangeBadge}`;
       const hasOptions = Array.isArray(q.options) && q.options.length > 0;
       const optionsHtml = hasOptions
         ? `<div class="preview-options">${q.options.map(o => `<span class="preview-chip">${escapeHtml(o)}</span>`).join("")}</div>`
         : "";
       return `
             <li>
-              <div>${escapeHtml(q.question)} <span class="small">(${escapeHtml(typeLabel)})</span></div>
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+                <span>${escapeHtml(q.question)} <span class="preview-chip" style="font-size:10px;padding:1px 6px;">${escapeHtml(typeBadge)}</span></span>
+                <button class="chip regen-q-btn" data-tpl="${idx}" data-q="${qIdx}" title="Regenerate this question" style="padding:1px 6px;font-size:11px;flex-shrink:0;">↻</button>
+              </div>
               ${optionsHtml}
             </li>
           `;
@@ -553,22 +594,36 @@ function renderTemplates() {
           <span class="template-icon">📄</span>
           <span>${escapeHtml(tpl.title)}</span>
         </div>
-        <button class="chip ${isSelected ? "active-select" : ""}" data-idx="${idx}">${isSelected ? "✓ Selected" : "Select"}</button>
+        <button class="chip select-tpl-btn ${isSelected ? "active-select" : ""}" data-idx="${idx}">${isSelected ? "✓ Selected" : "Select"}</button>
       </div>
 
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 6px;">
+        <span class="preview-chip">${qCount} questions</span>
+        <span class="preview-chip">${escapeHtml(approachLabel)}</span>
+      </div>
       <div class="small"><b>Purpose:</b> ${escapeHtml(tpl.purpose || "N/A")}</div>
-      <div class="small"><b>Duration:</b> ${escapeHtml(tpl.duration || "2–2.5 mins")}</div>
+      <div class="small"><b>Duration:</b> ${escapeHtml(tpl.duration || "~2 mins")}</div>
 
       <div class="template-questions">
         ${questionsHtml}
       </div>
     `;
 
-    card.querySelector("button").onclick = () => {
+    card.querySelector(".select-tpl-btn").onclick = () => {
       selectedTemplateIndex = idx;
+      finalizeBtn.disabled = false;
       renderTemplates();
       appendMessage(`👍 Selected Template ${idx + 1}: "${escapeHtml(tpl.title)}"`, "bot");
     };
+
+    card.querySelectorAll(".regen-q-btn").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const tIdx = parseInt(btn.getAttribute("data-tpl"), 10);
+        const qIdx = parseInt(btn.getAttribute("data-q"), 10);
+        regenerateSingleQuestion(tIdx, qIdx, btn);
+      };
+    });
 
     templateList.appendChild(card);
   });
@@ -647,7 +702,7 @@ generateMoreBtn.addEventListener("click", async () => {
 
         appendMessage("✅ Added new templates matching your focus area.", "bot");
       } else if (!res.message) {
-        appendMessage("⚠️ No new templates returned.", "bot");
+        appendMessage("Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
       }
     }
   });
@@ -897,7 +952,7 @@ sendBtn.addEventListener("click", async () => {
 
       const extraTemplates = res.templates || res.surveys || [];
       if ((res.error || res.message) && !extraTemplates.length) {
-        appendMessage(res.message || res.error || "⚠️ Could not generate more variations.", "bot");
+        appendMessage(res.message || res.error || "Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
       }
 
       if (extraTemplates.length) {
@@ -908,7 +963,7 @@ sendBtn.addEventListener("click", async () => {
         previewSubtitle.textContent = `${storedTemplates.length} templates`;
         appendMessage("✅ Added new templates matching your update.", "bot");
       } else if (!res.message) {
-        appendMessage("⚠️ Could not generate templates for this update.", "bot");
+        appendMessage("Sorry, I encountered an error. Please try again. (Service Unavailable)", "bot");
       }
     } finally {
       isGenerating = false;

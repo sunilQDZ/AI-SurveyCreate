@@ -1,4 +1,5 @@
 from flask import Blueprint, render_template, jsonify
+import openai
 
 main_bp = Blueprint("main", __name__)
 
@@ -25,4 +26,16 @@ def method_not_allowed_error(e):
 
 @main_bp.app_errorhandler(500)
 def internal_server_error(e):
-    return jsonify({"error": "Internal Server Error", "message": "⚠️ Something went wrong while generating your survey. Please try again."}), 500
+    return jsonify({"error": "Internal Server Error", "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"}), 500
+
+
+@main_bp.app_errorhandler(503)
+def service_unavailable_error(e):
+    return jsonify({"error": "Service Unavailable", "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"}), 503
+
+
+@main_bp.app_errorhandler(openai.OpenAIError)
+def openai_service_error(e):
+    return jsonify({"error": "Service Unavailable", "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"}), 503
+
+

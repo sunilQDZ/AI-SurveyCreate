@@ -38,6 +38,31 @@ def extract_json_array(text: str):
         return json.loads(fixed)
 
 
+def normalize_survey_type(raw: str | None) -> str | None:
+    """
+    Exact normalized mapping for explicit user/UI survey_type selections.
+    Returns 'nps', 'csat', 'ces', 'general', or None.
+    """
+    if not raw or not isinstance(raw, str):
+        return None
+    val = re.sub(r"\s+", " ", raw.strip().lower())
+    exact_map = {
+        "nps": "nps",
+        "net promoter": "nps",
+        "net promoter score": "nps",
+        "csat": "csat",
+        "customer satisfaction": "csat",
+        "ces": "ces",
+        "customer effort": "ces",
+        "customer effort score": "ces",
+        "general": "general",
+        "not sure": "general",
+        "general / not sure": "general",
+        "general/not sure": "general",
+    }
+    return exact_map.get(val)
+
+
 def clamp_duration(duration: str | None) -> str:
     """
     Force duration within ~2–2.5 minutes.
@@ -48,6 +73,30 @@ def clamp_duration(duration: str | None) -> str:
     if any(x in d for x in ["2–2.5", "2-2.5", "2 to 2.5"]):
         return duration
     return "2–2.5 mins"
+
+
+def estimate_survey_duration(questions: list) -> str:
+    """
+    Estimate completion time from the actual question count and scale mix.
+    """
+    if not questions:
+        return "~1.5 mins"
+    weights_sec = {
+        "nps": 20,
+        "csat": 20,
+        "ces": 20,
+        "rating": 20,
+        "radio": 20,
+        "mcq": 30,
+        "matrix": 40,
+        "file": 45,
+        "text": 45,
+    }
+    total_sec = sum(weights_sec.get((q.get("scale_type") or "rating").lower(), 25) for q in questions if isinstance(q, dict))
+    mins = max(1.0, round((total_sec / 60.0) * 2) / 2)
+    if mins == int(mins):
+        return f"~{int(mins)} min" if int(mins) == 1 else f"~{int(mins)} mins"
+    return f"~{mins} mins"
 
 
 def extract_requested_question_count(text: str) -> int | None:
