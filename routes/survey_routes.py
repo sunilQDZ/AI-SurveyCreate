@@ -777,6 +777,35 @@ def generate_more_surveys():
         topic_hint=base_topic,
     )
 
+    existing_templates = data.get("existing_templates") or ctx.get("existing_templates") or []
+    if isinstance(existing_templates, str):
+        try:
+            import json
+            existing_templates = json.loads(existing_templates)
+        except Exception:
+            existing_templates = []
+    if not isinstance(existing_templates, list):
+        existing_templates = []
+
+    existing_titles = [
+        str(t.get("title")).strip()
+        for t in existing_templates
+        if isinstance(t, dict) and t.get("title")
+    ]
+    existing_questions = []
+    for t in existing_templates:
+        if isinstance(t, dict) and isinstance(t.get("questions"), list):
+            for q in t["questions"][1:-1]:
+                if isinstance(q, dict) and q.get("question"):
+                    existing_questions.append(str(q["question"]).strip())
+    existing_block = ""
+    if existing_titles or existing_questions:
+        existing_block = f"""
+ALREADY GENERATED TEMPLATES (DO NOT REPEAT THESE TITLES OR MIDDLE QUESTIONS):
+- Existing Titles: {existing_titles}
+- Existing Questions to Avoid Repeating: {existing_questions[:12]}
+"""
+
     prompt = f"""
 You are an elite CX Survey AI Specialist.
 
@@ -786,7 +815,7 @@ CONTEXT FROM FIRST GENERATION:
 - Target Audience: "{detected_audience or 'N/A'}"
 - Primary Touchpoint: "{detected_touchpoint or 'N/A'}"
 - Customer-Facing Touchpoint Phrase: "{touchpoint_phrase}"
-- Customer-Facing Task Phrase: "{task_phrase}"
+- Customer-Facing Task Phrase: "{task_phrase}"{existing_block}
 
 NEW FOCUS AREA / REFINEMENT INSTRUCTION:
 "{focus_area}"
@@ -799,7 +828,7 @@ Generate 3 distinct, high-quality survey templates in English ONLY that:
 4. Name each "title" by its focus angle (NEVER append "- Template 1", "- Template 2", etc.) and NEVER leak internal strings like "targeting {detected_audience}".
 
 QUESTION PATTERN & SEMANTIC RULES (MANDATORY):
-1. FIRST question (Position 1): MUST match {survey_type.upper()} ("csat" 1–5 for CSAT, "ces" 1–7 for CES, "nps" 0–10 for NPS/General).
+1. FIRST question (Position 1): MUST match {survey_type.upper()} ("csat" 1–5 for CSAT/General, "ces" 1–7 for CES, "nps" 0–10 for NPS).
 2. LAST question (Final Position): MUST be "text" asking the reason for the rating/effort/recommendation score.
 3. Middle questions (Positions 2 to len-1): MUST be a varied mix from ["rating", "csat", "ces", "radio", "mcq", "matrix"]. DO NOT use "nps" or "text" in middle questions.
 4. TYPE-WORDING AGREEMENT & OPTIONS:
@@ -851,6 +880,9 @@ OUTPUT FORMAT:
             survey_type=survey_type,
             touchpoint_phrase=touchpoint_phrase,
             task_phrase=task_phrase,
+            purpose=detected_purpose or focus_area,
+            audience=detected_audience,
+            touchpoint=detected_touchpoint,
         )
         for t in templates
     ]
@@ -860,6 +892,9 @@ OUTPUT FORMAT:
         task_phrase=task_phrase,
         topic_hint=base_topic or focus_area,
         survey_type=survey_type,
+        purpose=detected_purpose or focus_area,
+        audience=detected_audience,
+        touchpoint=detected_touchpoint,
     )
 
     for t in templates:
@@ -1059,7 +1094,7 @@ RULES:
             "regenerated_index": target_idx,
         })
 
-    if action in ["add", "remove"]:
+    if action in ["add", "remove", "edit"]:
         if action == "add":
             topic = focus_area or title
 
@@ -1215,6 +1250,16 @@ RULES:
                     if 0 <= idx < len(questions):
                         to_remove.append(idx)
 
+            # 1b. Count matching e.g. "remove 2 questions", "2 questions" (before bare number matching)
+            if not to_remove:
+                m_count_explicit = re.search(r"\b(\d+)\s+questions?\b", low_remove)
+                if m_count_explicit:
+                    n_remove = int(m_count_explicit.group(1))
+                    candidate_indices = [idx for idx in range(len(questions)) if idx != 0 and idx != len(questions) - 1]
+                    if not candidate_indices:
+                        candidate_indices = list(range(1, len(questions)))
+                    to_remove = candidate_indices[:n_remove]
+
             # 2. Specific question numbers e.g. "q2", "q3", "question 2", "2nd question", "q2, q4", "q2 and q3"
             if not to_remove:
                 m_nums = re.findall(r"(?:q|question|item|#)?\s*(\d+)(?:st|nd|rd|th)?", low_remove)
@@ -1276,6 +1321,44 @@ RULES:
                 }],
                 "selected_template": selected
             })
+
+        elif action == "edit":
+            refine_topic = focus_area or selected.get("purpose") or title
+            tone_map = {
+                "simple": "simple, clear, and concise",
+                "moderate": "balanced and thoughtful",
+                "detailed": "detailed and analytical",
+            }
+            tone = tone_map.get(complexity.lower(), "balanced and thoughtful")
+            mid_qs = questions[1:-1] if len(questions) > 2 else questions
+            if mid_qs:
+                try:
+                    edit_prompt = f"""
+Refine and improve these {len(mid_qs)} survey questions to be {tone} and focused on "{refine_topic}":
+{[q.get("question") for q in mid_qs]}
+
+RULES:
+- Output ONLY a JSON array of {len(mid_qs)} refined question strings in English.
+- Keep each question's core intent and scale compatibility intact.
+"""
+                    e_resp = client.chat.completions.create(
+                        model=OPENAI_MODEL,
+                        timeout=15,
+                        messages=[
+                            {"role": "system", "content": "Output a JSON array of strings ONLY."},
+                            {"role": "user", "content": edit_prompt},
+                        ],
+                        temperature=0.5,
+                        max_tokens=400,
+                    )
+                    refined_list = extract_json_array(e_resp.choices[0].message.content)
+                    offset = 1 if len(questions) > 2 else 0
+                    for idx_m, new_txt in enumerate(refined_list[:len(mid_qs)]):
+                        if str(new_txt).strip():
+                            questions[offset + idx_m]["question"] = str(new_txt).strip()
+                            apply_question_metadata(questions[offset + idx_m], topic=refine_topic)
+                except Exception as e:
+                    print(f"[WARNING] AI question refinement failed (edit): {e}")
 
 
     if scale_action == "yes" and scale_changes:
@@ -1364,7 +1447,14 @@ def finalize_template():
     if len(final_qs) >= 2 and (final_qs[-1].get("scale_type") or "").lower() != "text":
         return jsonify({"error": "Missing Text final question", "message": "⚠️ Final question must be open-ended text."}), 400
 
-    template_id, file_path = save_finalized_template(final_template)
+    try:
+        template_id, file_path = save_finalized_template(final_template)
+    except Exception as e:
+        print("[ERROR] Failed to save finalized template:", e)
+        return jsonify({
+            "error": "Storage Error",
+            "message": "⚠️ Unable to save the finalized template. Please try again."
+        }), 500
     print(f"[ACTION: finalize_template] template_id='{template_id}' path='{file_path}'")
 
     return jsonify({
@@ -1372,6 +1462,15 @@ def finalize_template():
         "template_id": template_id,
         "path": file_path
     })
+
+
+@survey_bp.errorhandler(Exception)
+def handle_unexpected_survey_error(err):
+    print(f"[ERROR] Unhandled exception in survey_bp: {err}")
+    return jsonify({
+        "error": "Internal Server Error",
+        "message": "⚠️ Something went wrong while processing your request. Please try again."
+    }), 500
 
 
 @survey_bp.route("/finalized_template/<template_id>", methods=["GET"])
