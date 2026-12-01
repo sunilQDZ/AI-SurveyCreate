@@ -733,6 +733,35 @@ class SurveyAi extends Component
             return;
         }
 
+        if (in_array(strtolower($audience), ['nps', 'csat', 'ces', 'general', 'general / not sure'], true)) {
+            $this->js("toastr.error('Please enter a valid target audience (e.g., Customers, Users, Employees) — not a survey type.')");
+
+            return;
+        }
+
+        foreach (['audience' => $audience, 'purpose' => $purpose, 'touchpoint' => $touchpoint] as $field => $val) {
+            try {
+                $valResp = Http::timeout(10)->post($this->url.'/validate_input', [
+                    'user_input' => $val,
+                    'question_id' => $field,
+                    'survey_type' => $surveyType,
+                    'audience' => $audience,
+                    'purpose' => $purpose,
+                ]);
+                if ($valResp->successful()) {
+                    $vd = $valResp->json();
+                    if (isset($vd['is_valid']) && $vd['is_valid'] === false) {
+                        $errMsg = addslashes($vd['message'] ?? "Invalid {$field}.");
+                        $this->js("toastr.error('{$errMsg}')");
+
+                        return;
+                    }
+                }
+            } catch (\Exception $e) {
+                // Backend /generate_survey will also validate
+            }
+        }
+
         $this->detectedContext = [
             'survey_type' => $surveyType,
             'audience' => $audience,

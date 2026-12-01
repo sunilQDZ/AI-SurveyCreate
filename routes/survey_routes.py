@@ -465,11 +465,20 @@ def generate_survey():
     )
 
     if purpose and (is_greeting_input(purpose) or is_invalid_input(purpose)):
-        purpose = ""
+        return jsonify({
+            "error": "Invalid purpose",
+            "message": "⚠️ Please enter a valid survey purpose or topic (e.g., Customer Satisfaction, Onboarding Ease)."
+        }), 400
     if touchpoint and (is_greeting_input(touchpoint) or is_invalid_input(touchpoint)):
-        touchpoint = ""
-    if audience and (is_greeting_input(audience) or is_invalid_input(audience)):
-        audience = ""
+        return jsonify({
+            "error": "Invalid touchpoint",
+            "message": "⚠️ Please enter a valid touchpoint or channel (e.g., Mobile app, Website, Checkout process)."
+        }), 400
+    if audience and (is_greeting_input(audience) or is_invalid_input(audience) or _is_survey_type_label(audience)):
+        return jsonify({
+            "error": "Invalid audience",
+            "message": "⚠️ Please enter a valid target audience (e.g., Customers, Users, Employees) — not a greeting or survey type."
+        }), 400
 
     display_input = truncate_text_display(user_input)
     if (not user_input or is_greeting_input(user_input) or is_invalid_input(user_input)) and not (purpose or touchpoint or audience):
