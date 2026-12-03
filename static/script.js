@@ -231,72 +231,7 @@ async function startFlow(text) {
 
     // All parameters detected → Show summary and ask for confirmation before generating
     if (resp.all_detected === true || resp.skip_questions === true) {
-      const summaryMsg = `<b>Confirm Survey Details</b><br>Please review the detected details before generating your survey:<br>${resp.summary_text || ""}`;
-      appendMessage(summaryMsg, "bot");
-
-      clearInlineInputs();
-      const box = document.createElement("div");
-      box.className = "msg options-list bot";
-      const optDiv = document.createElement("div");
-      optDiv.className = "options";
-
-      const confirmBtn = document.createElement("button");
-      confirmBtn.className = "chip";
-      confirmBtn.textContent = "Generate Survey";
-      confirmBtn.onclick = () => {
-        box.remove();
-        appendMessage("Generate Survey", "user");
-        generateSurvey();
-      };
-
-      const editBtn = document.createElement("button");
-      editBtn.className = "chip";
-      editBtn.textContent = "Edit Details";
-      editBtn.onclick = () => {
-        box.remove();
-        appendMessage("Edit Details", "user");
-        questionFlow = [
-          {
-            id: "industry",
-            text: "Kindly enter or select your industry name (2–50 characters).",
-            options: ["E-commerce & Retail", "Healthcare", "Banking & Finance", "IT & SaaS", "Education", "Hospitality & Travel", "Telecom", "Real Estate", "Manufacturing", "Other"],
-            allow_text: true,
-          },
-          {
-            id: "survey_type",
-            text: "Which type of survey would you like to create?",
-            options: ["NPS", "CSAT", "CES", "General / Not sure"],
-            allow_text: false,
-          },
-          {
-            id: "audience",
-            text: "Who is your target audience for this survey?",
-            options: ["Customers", "Users", "Employees", "B2B Clients", "Students / Learners", "Patients", "Vendors / Partners", "Other"],
-            allow_text: true,
-          },
-          {
-            id: "purpose",
-            text: "What is the main topic or purpose of this survey?",
-            options: ["Overall Experience", "Customer Satisfaction", "Product Quality", "Support Experience", "Other"],
-            allow_text: true,
-          },
-          {
-            id: "touchpoint",
-            text: "Which touchpoint or channel is this survey primarily about?",
-            options: ["Website", "Mobile App", "Customer Support", "In-Store / Branch", "Other"],
-            allow_text: true,
-          },
-        ];
-        currentQuestionIndex = 0;
-        askNextQuestion();
-      };
-
-      optDiv.appendChild(confirmBtn);
-      optDiv.appendChild(editBtn);
-      box.appendChild(optDiv);
-      chatEl.appendChild(box);
-      chatEl.scrollTop = chatEl.scrollHeight;
-      return;
+      return showConfirmationStep(resp.summary_text || "");
     }
 
     // Handle Greeting or Invalid messages
@@ -375,6 +310,85 @@ function setupFullQuestionReview(resp) {
   currentQuestionIndex = 0;
   appendMessage("📝 Reviewing full survey setup questions…", "bot");
   askNextQuestion();
+}
+
+function buildContextSummaryHtml() {
+  const rows = [];
+  if (surveyContext.industry) rows.push(`• <b>Industry:</b> ${escapeHtml(surveyContext.industry)}`);
+  if (surveyContext.survey_type) rows.push(`• <b>Survey Type:</b> ${escapeHtml(String(surveyContext.survey_type).toUpperCase())}`);
+  if (surveyContext.audience) rows.push(`• <b>Target Audience:</b> ${escapeHtml(surveyContext.audience)}`);
+  if (surveyContext.purpose) rows.push(`• <b>Survey Purpose:</b> ${escapeHtml(surveyContext.purpose)}`);
+  if (surveyContext.touchpoint) rows.push(`• <b>Touchpoint / Channel:</b> ${escapeHtml(surveyContext.touchpoint)}`);
+  return rows.join("<br>");
+}
+
+function showConfirmationStep(summaryHtml = "") {
+  const detailsHtml = summaryHtml || buildContextSummaryHtml();
+  const summaryMsg = `<b>Confirm Survey Details</b><br>Please review the selected details before generating your survey:<br>${detailsHtml}`;
+  appendMessage(summaryMsg, "bot");
+
+  clearInlineInputs();
+  const box = document.createElement("div");
+  box.className = "msg options-list bot";
+  const optDiv = document.createElement("div");
+  optDiv.className = "options";
+
+  const confirmBtn = document.createElement("button");
+  confirmBtn.className = "chip";
+  confirmBtn.textContent = "Generate Survey";
+  confirmBtn.onclick = () => {
+    box.remove();
+    appendMessage("Generate Survey", "user");
+    generateSurvey();
+  };
+
+  const editBtn = document.createElement("button");
+  editBtn.className = "chip";
+  editBtn.textContent = "Edit Details";
+  editBtn.onclick = () => {
+    box.remove();
+    appendMessage("Edit Details", "user");
+    questionFlow = [
+      {
+        id: "industry",
+        text: "Kindly enter or select your industry name (2–50 characters).",
+        options: ["E-commerce & Retail", "Healthcare", "Banking & Finance", "IT & SaaS", "Education", "Hospitality & Travel", "Telecom", "Real Estate", "Manufacturing", "Other"],
+        allow_text: true,
+      },
+      {
+        id: "survey_type",
+        text: "Which type of survey would you like to create?",
+        options: ["NPS", "CSAT", "CES", "General / Not sure"],
+        allow_text: false,
+      },
+      {
+        id: "audience",
+        text: "Who is your target audience for this survey?",
+        options: ["Customers", "Users", "Employees", "B2B Clients", "Students / Learners", "Patients", "Vendors / Partners", "Other"],
+        allow_text: true,
+      },
+      {
+        id: "purpose",
+        text: "What is the main topic or purpose of this survey?",
+        options: ["Overall Experience", "Customer Satisfaction", "Product Quality", "Support Experience", "Other"],
+        allow_text: true,
+      },
+      {
+        id: "touchpoint",
+        text: "Which touchpoint or channel is this survey primarily about?",
+        options: ["Website", "Mobile App", "Customer Support", "In-Store / Branch", "Other"],
+        allow_text: true,
+      },
+    ];
+    currentQuestionIndex = 0;
+    askNextQuestion();
+  };
+
+  optDiv.appendChild(confirmBtn);
+  optDiv.appendChild(editBtn);
+  box.appendChild(optDiv);
+  chatEl.appendChild(box);
+  chatEl.scrollTop = chatEl.scrollHeight;
 }
 
 // ===============================
@@ -537,7 +551,7 @@ async function handleAnswer(ans) {
   currentQuestionIndex++;
 
   if (currentQuestionIndex >= questionFlow.length) {
-    generateSurvey();
+    showConfirmationStep();
   } else {
     const nextQ = questionFlow[currentQuestionIndex];
     if (nextQ && Array.isArray(validation.next_options) && validation.next_options.length > 0) {

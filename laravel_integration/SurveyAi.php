@@ -280,15 +280,7 @@ class SurveyAi extends Component
 
             // If all details were detected or skip_questions is true, ask user to confirm or edit before generating
             if (! empty($data['all_detected']) || ! empty($data['skip_questions'])) {
-                $this->steps = [[
-                    'id' => 'confirm_detected',
-                    'q' => 'Confirm Survey Details: Please review the detected details before generating your survey.',
-                    'options' => ['Generate Survey', 'Edit Details'],
-                ]];
-                $this->currentStep = 0;
-                $this->isTyping = false;
-                $this->addAiMessage($this->steps[0]);
-                $this->persistState();
+                $this->showConfirmationStep(false);
 
                 return;
             }
@@ -341,6 +333,45 @@ class SurveyAi extends Component
             $state,
             now()->addMinutes(60) // TTL: auto-expire after 1 hour
         );
+    }
+
+    protected function showConfirmationStep(bool $includeSummary = true)
+    {
+        $inputs = $this->parsedInputs();
+        $this->detectedContext = [
+            'industry' => $inputs['industry'] ?? '',
+            'survey_type' => $inputs['survey_type'] ?? '',
+            'audience' => $inputs['audience'] ?? '',
+            'purpose' => $inputs['purpose'] ?? '',
+            'touchpoint' => $inputs['touchpoint'] ?? '',
+        ];
+
+        if ($includeSummary) {
+            $lines = array_filter([
+                ! empty($this->detectedContext['industry']) ? "• Industry: {$this->detectedContext['industry']}" : null,
+                ! empty($this->detectedContext['survey_type']) ? '• Survey Type: '.strtoupper($this->detectedContext['survey_type']) : null,
+                ! empty($this->detectedContext['audience']) ? "• Target Audience: {$this->detectedContext['audience']}" : null,
+                ! empty($this->detectedContext['purpose']) ? "• Survey Purpose: {$this->detectedContext['purpose']}" : null,
+                ! empty($this->detectedContext['touchpoint']) ? "• Touchpoint / Channel: {$this->detectedContext['touchpoint']}" : null,
+            ]);
+            if (! empty($lines)) {
+                $this->chatMessages[] = [
+                    'type' => 'ai',
+                    'question' => implode("\n", $lines),
+                    'options' => [],
+                ];
+            }
+        }
+
+        $this->steps = [[
+            'id' => 'confirm_detected',
+            'q' => 'Confirm Survey Details: Please review the details before generating your survey.',
+            'options' => ['Generate Survey', 'Edit Details'],
+        ]];
+        $this->currentStep = 0;
+        $this->isTyping = false;
+        $this->addAiMessage($this->steps[0]);
+        $this->persistState();
     }
 
     public function addAiMessage($step)
@@ -495,9 +526,8 @@ class SurveyAi extends Component
 
                 return;
             }
-            $this->isTyping = true;
 
-            $this->dispatch('clarificationCompleted');
+            $this->showConfirmationStep(true);
         } catch (\Exception $th) {
             $this->isTyping = false;
         }

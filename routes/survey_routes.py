@@ -261,6 +261,43 @@ def validate_input():
 
 
 # ---------- GENERATE QUESTION FLOW ----------
+def _default_5_step_question_flow() -> list:
+    """Return the standard 5-step interactive setup flow."""
+    return [
+        {
+            "id": "industry",
+            "q": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
+            "options": list(DEFAULT_INDUSTRIES),
+            "allow_text_input": True,
+            "min_length": INDUSTRY_MIN_LEN,
+            "max_length": INDUSTRY_MAX_LEN,
+        },
+        {
+            "id": "survey_type",
+            "q": "Which type of survey would you like to create?",
+            "options": ["NPS", "CSAT", "CES", "General / Not sure"],
+        },
+        {
+            "id": "audience",
+            "q": "Who is your target audience for this survey?",
+            "options": list(DEFAULT_AUDIENCES),
+            "allow_text_input": True,
+        },
+        {
+            "id": "purpose",
+            "q": "What is the main topic or purpose of this survey?",
+            "options": list(DEFAULT_PURPOSES),
+            "allow_text_input": True,
+        },
+        {
+            "id": "touchpoint",
+            "q": "Which touchpoint or channel is this survey primarily about?",
+            "options": list(DEFAULT_TOUCHPOINTS),
+            "allow_text_input": True,
+        },
+    ]
+
+
 @survey_bp.route("/generate_question_flow", methods=["GET", "POST"])
 def generate_question_flow():
     data = extract_request_payload(request)
@@ -274,39 +311,7 @@ def generate_question_flow():
     )
 
     if is_greeting_input(user_input):
-        question_flow = [
-            {
-                "id": "industry",
-                "q": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
-                "options": list(DEFAULT_INDUSTRIES),
-                "allow_text_input": True,
-                "min_length": INDUSTRY_MIN_LEN,
-                "max_length": INDUSTRY_MAX_LEN,
-            },
-            {
-                "id": "survey_type",
-                "q": "Which type of survey would you like to create?",
-                "options": ["NPS", "CSAT", "CES", "General / Not sure"]
-            },
-            {
-                "id": "audience",
-                "q": "Who is your target audience for this survey?",
-                "options": DEFAULT_AUDIENCES,
-                "allow_text_input": True
-            },
-            {
-                "id": "purpose",
-                "q": "What is the main topic or purpose of this survey?",
-                "options": DEFAULT_PURPOSES,
-                "allow_text_input": True
-            },
-            {
-                "id": "touchpoint",
-                "q": "Which touchpoint or channel is this survey primarily about?",
-                "options": DEFAULT_TOUCHPOINTS,
-                "allow_text_input": True
-            }
-        ]
+        question_flow = _default_5_step_question_flow()
         print(f"[ACTION: generate_question_flow] user_input='{truncate_text_display(user_input)}' is_greeting=True")
         save_history({"timestamp": datetime.now().isoformat(), "action": "generate_question_flow", "user_input": user_input, "is_greeting": True})
         return jsonify({
@@ -324,21 +329,7 @@ def generate_question_flow():
         })
 
     if is_off_topic_question(user_input) or not is_valid_input_ai(user_input):
-        question_flow = [
-            {
-                "id": "industry",
-                "q": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
-                "options": list(DEFAULT_INDUSTRIES),
-                "allow_text_input": True,
-                "min_length": INDUSTRY_MIN_LEN,
-                "max_length": INDUSTRY_MAX_LEN,
-            },
-            {
-                "id": "survey_type",
-                "q": "Which type of survey would you like to create?",
-                "options": ["NPS", "CSAT", "CES", "General / Not sure"]
-            }
-        ]
+        question_flow = _default_5_step_question_flow()
         display_input = truncate_text_display(user_input)
         print(f"[ACTION: generate_question_flow] user_input='{display_input}' is_invalid=True")
         save_history({"timestamp": datetime.now().isoformat(), "action": "generate_question_flow", "user_input": user_input, "is_invalid": True})
