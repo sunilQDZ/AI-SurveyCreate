@@ -231,7 +231,7 @@ async function startFlow(text) {
 
     // All parameters detected → Show summary and ask for confirmation before generating
     if (resp.all_detected === true || resp.skip_questions === true) {
-      const summaryMsg = `🧠 <b>I understood your request!</b><br>${resp.summary_text || ""}<br>Would you like to generate with these details?`;
+      const summaryMsg = `<b>Confirm Survey Details</b><br>Please review the detected details before generating your survey:<br>${resp.summary_text || ""}`;
       appendMessage(summaryMsg, "bot");
 
       clearInlineInputs();
@@ -242,19 +242,19 @@ async function startFlow(text) {
 
       const confirmBtn = document.createElement("button");
       confirmBtn.className = "chip";
-      confirmBtn.textContent = "✅ Yes, Generate Survey";
+      confirmBtn.textContent = "Generate Survey";
       confirmBtn.onclick = () => {
         box.remove();
-        appendMessage("✅ Yes, Generate Survey", "user");
+        appendMessage("Generate Survey", "user");
         generateSurvey();
       };
 
       const editBtn = document.createElement("button");
       editBtn.className = "chip";
-      editBtn.textContent = "✏️ Edit Details";
+      editBtn.textContent = "Edit Details";
       editBtn.onclick = () => {
         box.remove();
-        appendMessage("✏️ Edit Details", "user");
+        appendMessage("Edit Details", "user");
         questionFlow = [
           {
             id: "industry",

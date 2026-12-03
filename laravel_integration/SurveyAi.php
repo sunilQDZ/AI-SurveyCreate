@@ -282,8 +282,8 @@ class SurveyAi extends Component
             if (! empty($data['all_detected']) || ! empty($data['skip_questions'])) {
                 $this->steps = [[
                     'id' => 'confirm_detected',
-                    'q' => 'Here is what I understood — would you like to generate with these details?',
-                    'options' => ['Yes, Generate Survey', 'Edit Details'],
+                    'q' => 'Confirm Survey Details: Please review the detected details before generating your survey.',
+                    'options' => ['Generate Survey', 'Edit Details'],
                 ]];
                 $this->currentStep = 0;
                 $this->isTyping = false;
