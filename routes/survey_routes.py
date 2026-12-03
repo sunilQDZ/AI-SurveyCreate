@@ -23,6 +23,7 @@ from services.template_engine import (
 )
 from services.ai_service import (
     analyze_user_input_with_openai,
+    generate_dynamic_audiences_with_openai,
     generate_dynamic_purposes_with_openai,
     generate_dynamic_touchpoints_with_openai,
 )
@@ -139,6 +140,17 @@ def validate_input():
                 "question": "Which type of survey would you like to create?",
                 "options": ["NPS", "CSAT", "CES", "General / Not sure"]
             })
+        ctx_industry = sanitize_string(data.get("industry"))
+        ctx_user_input = sanitize_string(data.get("original_user_input"))
+        next_opts = (
+            generate_dynamic_audiences_with_openai(
+                industry=ctx_industry,
+                survey_type=normalized_type or text,
+                user_input=ctx_user_input,
+            )
+            if (ctx_industry or ctx_user_input)
+            else []
+        )
         print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=True")
         save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": True})
         return jsonify({
@@ -147,7 +159,7 @@ def validate_input():
             "message": None,
             "question": None,
             "options": [],
-            "next_options": []
+            "next_options": next_opts
         })
 
     elif question_id == "industry":

@@ -417,6 +417,70 @@ def get_fallback_purposes(survey_type: str = "", audience: str = "", user_input:
     return list(DEFAULT_PURPOSES)
 
 
+def generate_dynamic_audiences_with_openai(
+    industry: str = "",
+    survey_type: str = "",
+    user_input: str = "",
+) -> list:
+    """
+    Generate 6-8 industry-specific target audience options tailored to industry and survey_type.
+    Falls back to DEFAULT_AUDIENCES if OpenAI is unavailable or context is minimal.
+    """
+    from config import DEFAULT_AUDIENCES
+
+    industry = (industry or "").strip()
+    survey_type = (survey_type or "").strip()
+    user_input = (user_input or "").strip()
+
+    if not any([industry, user_input]):
+        return list(DEFAULT_AUDIENCES)
+
+    prompt = f"""
+Generate 7 to 8 realistic target audience options for a survey based on:
+- Target Industry: "{industry or 'General'}"
+- Survey Methodology: "{survey_type.upper() if survey_type else 'General'}"
+- Original User Request: "{user_input or 'N/A'}"
+
+RULES:
+- Output ONLY a JSON array of concise strings (1-3 words each, e.g., for Healthcare: ["Patients", "Outpatients", "Inpatients", "Caregivers / Family", "Doctors", "Nurses & Staff", "Policyholders"]).
+- Audiences MUST fit the Target Industry.
+- Never output survey types (NPS, CSAT, CES) as audiences.
+- Do NOT include "Other" (it will be added automatically).
+- Do NOT include numbering, markdown fences, or explanations.
+"""
+    try:
+        resp = client.chat.completions.create(
+            model=OPENAI_MODEL,
+            timeout=8,
+            messages=[
+                {"role": "system", "content": "You are a CX survey architect. Output a JSON array of strings ONLY."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.3,
+            max_tokens=160,
+        )
+        content = resp.choices[0].message.content.strip()
+        m = re.search(r"\[[\s\S]*?\]", content)
+        if m:
+            opts = json.loads(m.group())
+            if isinstance(opts, list):
+                clean_opts = []
+                seen = set()
+                for o in opts:
+                    s = re.sub(r"^\s*(?:\d+[\.\)]|[-•])\s*", "", str(o)).strip()
+                    if s and s.lower() not in ("other", "nps", "csat", "ces") and s.lower() not in seen:
+                        clean_opts.append(s)
+                        seen.add(s.lower())
+                if len(clean_opts) >= 4:
+                    clean_opts = clean_opts[:8]
+                    clean_opts.append("Other")
+                    return clean_opts
+    except Exception as e:
+        print("[WARNING] OpenAI dynamic audience generation failed:", e)
+
+    return list(DEFAULT_AUDIENCES)
+
+
 def generate_dynamic_purposes_with_openai(
     survey_type: str = "",
     audience: str = "",
