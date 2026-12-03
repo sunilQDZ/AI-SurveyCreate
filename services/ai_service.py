@@ -24,6 +24,7 @@ def analyze_user_input_with_openai(user_input: str) -> dict:
       - Words like 'department','team','branch','office','unit','center' are NOT audiences.
     """
     empty_result = {
+        "industry": None,
         "survey_type": None,
         "audience": None,
         "purpose": None,
@@ -41,6 +42,7 @@ You analyze a user's survey request and extract EXACT metadata.
 
 Return ONLY this JSON object:
 {{
+  "industry": string | null,
   "survey_type": "nps" | "csat" | "ces" | "general" | null,
   "audience": string | null,
   "purpose": string | null,
@@ -50,6 +52,11 @@ Return ONLY this JSON object:
 }}
 
 DEFINITIONS:
+
+0) industry:
+   - Concise English industry name (2-50 chars), e.g. "Healthcare", "Education", "Banking & Finance", "E-commerce & Retail", "IT & SaaS", "Hospitality & Travel", "Telecom", "Real Estate", "Manufacturing", "IT", "HR".
+   - Set ONLY when an industry or clear domain is explicitly mentioned in the request (e.g., "healthcare" / "hospital" / "patients" -> "Healthcare", "education" / "school" / "students" -> "Education", "bank" / "loan" -> "Banking & Finance").
+   - If the request is generic (e.g. "i want to create survey", "checkout process" without specifying industry) -> return null.
 
 1) survey_type:
    - "nps"     → if user talks about recommendation, likelihood to recommend, promoters, detractors.
@@ -170,6 +177,7 @@ User request:
             s = val.strip()
             return s or None
 
+        industry = norm_str(data.get("industry"))
         raw_survey_type = norm_str(data.get("survey_type"))
         audience = norm_str(data.get("audience"))
         purpose = norm_str(data.get("purpose"))
@@ -225,6 +233,7 @@ User request:
             touchpoint_suggestion = first_tp if first_tp and first_tp.lower() != "other" else "Website"
 
         return {
+            "industry": industry,
             "survey_type": survey_type,
             "audience": audience,
             "purpose": purpose,

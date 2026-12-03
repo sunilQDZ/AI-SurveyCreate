@@ -368,6 +368,7 @@ def generate_question_flow():
     touchpoint_from_payload = (data.get("touchpoint") or "").strip()
 
     ai_result = analyze_user_input_with_openai(user_input) if user_input else {
+        "industry": None,
         "survey_type": None,
         "audience": None,
         "purpose": None,
@@ -376,6 +377,7 @@ def generate_question_flow():
         "touchpoint_suggestion": None
     }
 
+    ai_industry = ai_result.get("industry")
     ai_survey_type = ai_result.get("survey_type")
     ai_audience = ai_result.get("audience")
     ai_purpose = ai_result.get("purpose")
@@ -383,7 +385,7 @@ def generate_question_flow():
     ai_audience_suggestion = ai_result.get("audience_suggestion")
     ai_touchpoint_suggestion = ai_result.get("touchpoint_suggestion")
 
-    industry = industry_from_payload or None
+    industry = industry_from_payload or ai_industry or None
     if industry and _validate_industry_name(industry):
         industry = None
     survey_type = requested_type_raw if requested_type_raw in ["nps", "csat", "ces", "general"] else ai_survey_type
@@ -398,7 +400,7 @@ def generate_question_flow():
     if touchpoint and (is_greeting_input(touchpoint) or is_invalid_input(touchpoint)):
         touchpoint = None
 
-    all_detected = bool(survey_type and audience and purpose and touchpoint)
+    all_detected = bool(industry and survey_type and audience and purpose and touchpoint)
 
     summary_parts = []
     if industry:
@@ -434,14 +436,23 @@ def generate_question_flow():
         })
 
     if not audience:
+        aud_options = (
+            generate_dynamic_audiences_with_openai(
+                industry=industry or "",
+                survey_type=survey_type or "",
+                user_input=user_input,
+            )
+            if industry
+            else list(DEFAULT_AUDIENCES)
+        )
+        if ai_audience_suggestion and ai_audience_suggestion not in aud_options:
+            aud_options.insert(0, ai_audience_suggestion)
         aud_q = {
             "id": "audience",
             "q": "Who is your target audience for this survey?",
-            "options": list(DEFAULT_AUDIENCES),
+            "options": aud_options,
             "allow_text_input": True
         }
-        if ai_audience_suggestion and ai_audience_suggestion not in aud_q["options"]:
-            aud_q["options"].insert(0, ai_audience_suggestion)
         question_flow.append(aud_q)
 
     if not purpose:
