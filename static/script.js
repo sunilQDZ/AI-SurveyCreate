@@ -229,11 +229,74 @@ async function startFlow(text) {
     if (surveyContext.purpose) collectedAnswers["purpose"] = surveyContext.purpose;
     if (surveyContext.touchpoint) collectedAnswers["touchpoint"] = surveyContext.touchpoint;
 
-    // All parameters detected → Show summary and generate templates immediately
+    // All parameters detected → Show summary and ask for confirmation before generating
     if (resp.all_detected === true || resp.skip_questions === true) {
-      const summaryMsg = `🧠 <b>I understood your request!</b><br>${resp.summary_text || ""}`;
+      const summaryMsg = `🧠 <b>I understood your request!</b><br>${resp.summary_text || ""}<br>Would you like to generate with these details?`;
       appendMessage(summaryMsg, "bot");
-      return generateSurvey();
+
+      clearInlineInputs();
+      const box = document.createElement("div");
+      box.className = "msg options-list bot";
+      const optDiv = document.createElement("div");
+      optDiv.className = "options";
+
+      const confirmBtn = document.createElement("button");
+      confirmBtn.className = "chip";
+      confirmBtn.textContent = "✅ Yes, Generate Survey";
+      confirmBtn.onclick = () => {
+        box.remove();
+        appendMessage("✅ Yes, Generate Survey", "user");
+        generateSurvey();
+      };
+
+      const editBtn = document.createElement("button");
+      editBtn.className = "chip";
+      editBtn.textContent = "✏️ Edit Details";
+      editBtn.onclick = () => {
+        box.remove();
+        appendMessage("✏️ Edit Details", "user");
+        questionFlow = [
+          {
+            id: "industry",
+            text: "Kindly enter or select your industry name (2–50 characters).",
+            options: ["E-commerce & Retail", "Healthcare", "Banking & Finance", "IT & SaaS", "Education", "Hospitality & Travel", "Telecom", "Real Estate", "Manufacturing", "Other"],
+            allow_text: true,
+          },
+          {
+            id: "survey_type",
+            text: "Which type of survey would you like to create?",
+            options: ["NPS", "CSAT", "CES", "General / Not sure"],
+            allow_text: false,
+          },
+          {
+            id: "audience",
+            text: "Who is your target audience for this survey?",
+            options: ["Customers", "Users", "Employees", "B2B Clients", "Students / Learners", "Patients", "Vendors / Partners", "Other"],
+            allow_text: true,
+          },
+          {
+            id: "purpose",
+            text: "What is the main topic or purpose of this survey?",
+            options: ["Overall Experience", "Customer Satisfaction", "Product Quality", "Support Experience", "Other"],
+            allow_text: true,
+          },
+          {
+            id: "touchpoint",
+            text: "Which touchpoint or channel is this survey primarily about?",
+            options: ["Website", "Mobile App", "Customer Support", "In-Store / Branch", "Other"],
+            allow_text: true,
+          },
+        ];
+        currentQuestionIndex = 0;
+        askNextQuestion();
+      };
+
+      optDiv.appendChild(confirmBtn);
+      optDiv.appendChild(editBtn);
+      box.appendChild(optDiv);
+      chatEl.appendChild(box);
+      chatEl.scrollTop = chatEl.scrollHeight;
+      return;
     }
 
     // Handle Greeting or Invalid messages

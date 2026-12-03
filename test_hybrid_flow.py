@@ -20,6 +20,7 @@ class TestFullBackendAPIEndpoints(unittest.TestCase):
         """API 2: POST /generate_question_flow"""
         payload = {
             "user_input": "NPS survey for Employees about Employee Feedback on Website",
+            "industry": "IT",
             "survey_type": ""
         }
         response = self.app.post("/generate_question_flow", data=json.dumps(payload), content_type="application/json")

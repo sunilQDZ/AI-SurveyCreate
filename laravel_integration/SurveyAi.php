@@ -278,11 +278,17 @@ class SurveyAi extends Component
                 }
             }
 
-            // If all details were detected or skip_questions is true, generate survey directly
+            // If all details were detected or skip_questions is true, ask user to confirm or edit before generating
             if (! empty($data['all_detected']) || ! empty($data['skip_questions'])) {
-                $this->steps = [];
-                $this->isTyping = true;
-                $this->generateSurvey();
+                $this->steps = [[
+                    'id' => 'confirm_detected',
+                    'q' => 'Here is what I understood — would you like to generate with these details?',
+                    'options' => ['Yes, Generate Survey', 'Edit Details'],
+                ]];
+                $this->currentStep = 0;
+                $this->isTyping = false;
+                $this->addAiMessage($this->steps[0]);
+                $this->persistState();
 
                 return;
             }
@@ -388,6 +394,32 @@ class SurveyAi extends Component
         }
 
         try {
+            // Handle confirmation step when all 5 fields were auto-detected
+            if (isset($this->steps[$this->currentStep]) && ($this->steps[$this->currentStep]['id'] ?? '') === 'confirm_detected') {
+                foreach ($this->chatMessages as &$msg) {
+                    if ($msg['type'] === 'ai') {
+                        $msg['options'] = [];
+                    }
+                }
+                unset($msg);
+                $this->addUserMessage($answer);
+
+                if (stripos($answer, 'edit') !== false) {
+                    $this->steps = [];
+                    $this->isTyping = false;
+                    $this->persistState();
+                    $this->openEditContextModal();
+
+                    return;
+                }
+
+                $this->steps = [];
+                $this->isTyping = true;
+                $this->generateSurvey();
+
+                return;
+            }
+
             // Validate typed answers and fetch dynamic next_options (purposes / touchpoints)
             if (isset($this->steps[$this->currentStep])) {
                 $currentStepData = $this->steps[$this->currentStep];
