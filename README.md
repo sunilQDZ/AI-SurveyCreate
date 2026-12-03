@@ -107,7 +107,6 @@ survey-ai-create/
 ├── test_all_apis_and_edge_cases.py     # Master unit test suite for all APIs and edge cases
 ├── test_datatype_and_query_validation.py # Unit tests for query params, form data & data types
 ├── test_hybrid_flow.py                 # Full hybrid flow automated tests
-├── test_interactive_flow.py            # Interactive setup flow simulation tests
 ├── ENTERPRISE_INDUSTRY_READINESS.md    # Multi-industry architecture & API guide
 └── DEPLOYMENT_GUIDE.md                 # Deployment & server configuration guide
 ```

@@ -421,9 +421,10 @@ def generate_dynamic_purposes_with_openai(
     survey_type: str = "",
     audience: str = "",
     user_input: str = "",
+    industry: str = "",
 ) -> list:
     """
-    Generate 7-8 industry-accurate survey purpose options tailored to survey_type and audience.
+    Generate 7-8 industry-accurate survey purpose options tailored to industry, survey_type, and audience.
     Falls back to domain heuristics if OpenAI is unavailable or context is minimal.
     """
     from config import DEFAULT_PURPOSES
@@ -431,12 +432,14 @@ def generate_dynamic_purposes_with_openai(
     survey_type = (survey_type or "").strip()
     audience = (audience or "").strip()
     user_input = (user_input or "").strip()
+    industry = (industry or "").strip()
 
-    if not any([audience, user_input]):
+    if not any([audience, user_input, industry]):
         return list(DEFAULT_PURPOSES)
 
     prompt = f"""
 Generate 7 to 8 industry-standard survey purpose/topic options based on these prior answers:
+- Target Industry: "{industry or 'General'}"
 - Survey Methodology: "{survey_type.upper() if survey_type else 'General'}"
 - Target Audience: "{audience or 'General users'}"
 - Original User Request: "{user_input or 'N/A'}"
@@ -526,10 +529,11 @@ def generate_dynamic_touchpoints_with_openai(
     purpose: str = "",
     user_input: str = "",
     preferred_suggestion: str = "",
+    industry: str = "",
 ) -> list:
     """
     Generate 7-9 realistic touchpoint / channel options tailored to the prior answers
-    (survey_type, audience, purpose, user_input). Falls back to domain heuristics.
+    (industry, survey_type, audience, purpose, user_input). Falls back to domain heuristics.
     """
     from config import DEFAULT_TOUCHPOINTS
 
@@ -538,13 +542,15 @@ def generate_dynamic_touchpoints_with_openai(
     purpose = (purpose or "").strip()
     user_input = (user_input or "").strip()
     preferred_suggestion = (preferred_suggestion or "").strip()
+    industry = (industry or "").strip()
 
-    if not any([audience, purpose, user_input]):
+    if not any([audience, purpose, user_input, industry]):
         return list(DEFAULT_TOUCHPOINTS)
 
     pref_line = f'\n- Preferred Touchpoint Suggestion (include if relevant): "{preferred_suggestion}"' if preferred_suggestion else ""
     prompt = f"""
 Generate 7 to 9 realistic, concise touchpoint/channel options for a survey based on these prior answers:
+- Target Industry: "{industry or 'General'}"
 - Survey Type: "{survey_type or 'General'}"
 - Target Audience: "{audience or 'General users'}"
 - Survey Purpose / Topic: "{purpose or user_input or 'General feedback'}"

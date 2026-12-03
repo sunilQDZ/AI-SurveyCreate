@@ -39,6 +39,7 @@ class SurveyAi extends Component
     public $finalAnswers = [];
 
     public $detectedContext = [
+        'industry' => '',
         'survey_type' => '',
         'audience' => '',
         'purpose' => '',
@@ -73,6 +74,8 @@ class SurveyAi extends Component
 
     public $showEditContextModal = false;
 
+    public $editIndustry = '';
+
     public $editSurveyType = '';
 
     public $editAudience = '';
@@ -97,6 +100,7 @@ class SurveyAi extends Component
             $this->finalAnswers = $cached['finalAnswers'] ?? [];
             $this->directChat = $cached['directChat'] ?? [];
             $this->detectedContext = $cached['detectedContext'] ?? [
+                'industry' => '',
                 'survey_type' => '',
                 'audience' => '',
                 'purpose' => '',
@@ -120,6 +124,7 @@ class SurveyAi extends Component
     {
         $data = [
             'user_input' => trim(implode(' ', $this->directChat)),
+            'industry' => $this->detectedContext['industry'] ?? '',
             'audience' => $this->detectedContext['audience'] ?? '',
             'purpose' => $this->detectedContext['purpose'] ?? '',
             'touchpoint' => $this->detectedContext['touchpoint'] ?? '',
@@ -170,6 +175,7 @@ class SurveyAi extends Component
             'customizeScaleAction',
             'customizeMsgIndex',
             'showEditContextModal',
+            'editIndustry',
             'editSurveyType',
             'editAudience',
             'editPurpose',
@@ -220,6 +226,7 @@ class SurveyAi extends Component
 
             $response = Http::timeout(30)->post($this->url.'/generate_question_flow', [
                 'user_input' => $inputs['user_input'] ?: $surveyType,
+                'industry' => $inputs['industry'],
                 'survey_type' => $inputs['survey_type'],
                 'audience' => $inputs['audience'],
                 'purpose' => $inputs['purpose'],
@@ -242,6 +249,7 @@ class SurveyAi extends Component
 
             // Persist any fields already detected by the AI from the user's prompt
             $this->detectedContext = [
+                'industry' => $data['detected_industry'] ?? '',
                 'survey_type' => $data['detected_survey_type'] ?? '',
                 'audience' => $data['detected_audience'] ?? '',
                 'purpose' => $data['detected_purpose'] ?? '',
@@ -396,6 +404,7 @@ class SurveyAi extends Component
                     $valResponse = Http::timeout(15)->post($this->url.'/validate_input', [
                         'user_input' => $answer,
                         'question_id' => $stepId,
+                        'industry' => $stepId === 'industry' ? $answer : ($inputs['industry'] ?? ''),
                         'survey_type' => $normalizedType,
                         'audience' => $stepId === 'audience' ? $answer : $inputs['audience'],
                         'purpose' => $stepId === 'purpose' ? $answer : $inputs['purpose'],
@@ -521,6 +530,7 @@ class SurveyAi extends Component
                     : [];
                 $context = [
                     'original_user_input' => $inputs['user_input'],
+                    'detected_industry' => $inputs['industry'] ?? '',
                     'detected_survey_type' => $inputs['survey_type'] ?: ($this->typeOfSurvey ?? 'general'),
                     'detected_audience' => $inputs['audience'],
                     'detected_purpose' => $inputs['purpose'] ?: $this->purpose,
@@ -529,6 +539,7 @@ class SurveyAi extends Component
 
                 $response = Http::timeout(45)->post($this->url.'/generate_more_surveys', [
                     'focus_area' => $this->focusArea,
+                    'industry' => $inputs['industry'] ?? '',
                     'survey_type' => $inputs['survey_type'] ?: ($this->typeOfSurvey ?? 'general'),
                     'context' => $context,
                     'existing_templates' => $existingTemplates,
@@ -560,6 +571,7 @@ class SurveyAi extends Component
 
                 $response = Http::timeout(45)->post($this->url.'/generate_survey', [
                     'user_input' => $inputs['user_input'] ?: $this->typeOfSurvey,
+                    'industry' => $inputs['industry'] ?? '',
                     'survey_type' => $surveyTypeVal,
                     'audience' => $inputs['audience'] ?: 'Users',
                     'purpose' => $purposeVal,
@@ -708,6 +720,7 @@ class SurveyAi extends Component
     public function openEditContextModal()
     {
         $inputs = $this->parsedInputs();
+        $this->editIndustry = $inputs['industry'] ?: '';
         $this->editSurveyType = $inputs['survey_type'] ?: 'general';
         $this->editAudience = $inputs['audience'] ?: '';
         $this->editPurpose = $inputs['purpose'] ?: '';
@@ -722,6 +735,7 @@ class SurveyAi extends Component
 
     public function submitEditContext()
     {
+        $industry = trim($this->editIndustry);
         $audience = trim($this->editAudience);
         $purpose = trim($this->editPurpose);
         $touchpoint = trim($this->editTouchpoint);
@@ -739,11 +753,17 @@ class SurveyAi extends Component
             return;
         }
 
-        foreach (['audience' => $audience, 'purpose' => $purpose, 'touchpoint' => $touchpoint] as $field => $val) {
+        $fieldsToValidate = ['audience' => $audience, 'purpose' => $purpose, 'touchpoint' => $touchpoint];
+        if ($industry !== '') {
+            $fieldsToValidate = ['industry' => $industry] + $fieldsToValidate;
+        }
+
+        foreach ($fieldsToValidate as $field => $val) {
             try {
                 $valResp = Http::timeout(10)->post($this->url.'/validate_input', [
                     'user_input' => $val,
                     'question_id' => $field,
+                    'industry' => $industry,
                     'survey_type' => $surveyType,
                     'audience' => $audience,
                     'purpose' => $purpose,
@@ -763,6 +783,7 @@ class SurveyAi extends Component
         }
 
         $this->detectedContext = [
+            'industry' => $industry,
             'survey_type' => $surveyType,
             'audience' => $audience,
             'purpose' => $purpose,

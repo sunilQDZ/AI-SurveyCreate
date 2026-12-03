@@ -32,6 +32,8 @@ def build_clean_phrases(purpose: str = "", touchpoint: str = "", topic_hint: str
         if "checkout" in purp_low or "purchase" in purp_low:
             return ("checkout on our website", "complete your purchase on the website")
         return ("our website", "find what you needed on our website")
+    if "nurse" in tp_low:
+        return ("your nurse consultation", "get the care you needed during your consultation")
     if "doctor" in tp_low or "consultation" in tp_low:
         return ("your doctor consultation", "get the care you needed during your consultation")
     if "it setup" in tp_low or "setup desk" in tp_low:
@@ -512,7 +514,7 @@ def apply_question_metadata(q: dict, topic: str = "") -> dict:
         q_txt = (q.get("question") or "").strip()
         q_low = q_txt.lower()
         is_positive_mcq = (
-            any(p in q_low for p in ("met your expectations", "stood out", "liked", "appreciated", "worked well", "valued", "most satisfied"))
+            any(p in q_low for p in ("met your expectations", "stood out", "liked", "appreciated", "worked well", "valued", "most satisfied", "most helpful"))
             and not any(n in q_low for n in ("issue", "problem", "difficult", "missing", "unclear", "defect", "challenge", "barrier", "improve"))
         )
         filtered.append("None of the above" if is_positive_mcq else "None")
@@ -820,16 +822,27 @@ def ensure_template_distinctness(
         },
     ]
 
+    raw_domain = (touchpoint or purpose or "").split("/")[0].strip()
+    raw_domain = re.sub(r"\btargeting\b.*$", "", raw_domain, flags=re.IGNORECASE).strip()
+    domain_prefix = raw_domain.title() if raw_domain and len(raw_domain) <= 35 else ""
+    generic_approaches = {"overall experience", "quality assessment", "feedback and improvement"}
+
     seen_titles = set()
     seen_q1 = set()
     seen_mid_questions = set()
     for idx, tpl in enumerate(templates):
         cur_title = (tpl.get("title") or "").strip()
         title_norm = cur_title.lower()
+        if domain_prefix and title_norm in generic_approaches:
+            cur_title = f"{domain_prefix}: {cur_title}"
+            tpl["title"] = cur_title
+            title_norm = cur_title.lower()
         if not title_norm or title_norm in seen_titles:
             approach = (tpl.get("approach") or ["Overall Experience", "Quality Assessment", "Feedback and Improvement"][idx % 3]).strip()
             if ":" in cur_title:
                 cur_title = f"{cur_title.split(':', 1)[0].strip()}: {approach}"
+            elif domain_prefix:
+                cur_title = f"{domain_prefix}: {approach}"
             else:
                 cur_title = approach
             tpl["title"] = cur_title

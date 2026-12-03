@@ -8,6 +8,7 @@ let originalUserInput = "";
 
 // AI-detected / user-confirmed parameters
 let surveyContext = {
+  industry: null,      // string (2-50 chars) or null
   survey_type: null,   // "nps" | "csat" | "ces" | "general" | null
   audience: null,      // dynamic string or null
   purpose: null,       // dynamic string or null
@@ -214,6 +215,7 @@ async function startFlow(text) {
     }
 
     // Store AI-detected values (may be null)
+    surveyContext.industry = resp.detected_industry || null;
     surveyContext.survey_type = resp.detected_survey_type || null;
     surveyContext.audience = resp.detected_audience || null;
     surveyContext.purpose = resp.detected_purpose || null;
@@ -221,6 +223,7 @@ async function startFlow(text) {
 
     currentSurveyType = surveyContext.survey_type || "general";
 
+    if (surveyContext.industry) collectedAnswers["industry"] = surveyContext.industry;
     if (surveyContext.survey_type) collectedAnswers["survey_type"] = surveyContext.survey_type;
     if (surveyContext.audience) collectedAnswers["audience"] = surveyContext.audience;
     if (surveyContext.purpose) collectedAnswers["purpose"] = surveyContext.purpose;
@@ -275,6 +278,12 @@ function setupFullQuestionReview(resp) {
     }));
   } else {
     questionFlow = [
+      {
+        id: "industry",
+        text: "Kindly enter or select your industry name (2–50 characters).",
+        options: ["E-commerce & Retail", "Healthcare", "Banking & Finance", "IT & SaaS", "Education", "Hospitality & Travel", "Telecom", "Real Estate", "Manufacturing", "Other"],
+        allow_text: true,
+      },
       {
         id: "survey_type",
         text: "Which type of survey would you like to create?",
@@ -424,6 +433,7 @@ async function handleAnswer(ans) {
   const validation = await apiPost("/validate_input", {
     text: val,
     question_id: idLower,
+    industry: surveyContext.industry || "",
     survey_type: surveyContext.survey_type || "",
     audience: surveyContext.audience || "",
     purpose: surveyContext.purpose || "",
@@ -442,7 +452,10 @@ async function handleAnswer(ans) {
   appendMessage(escapeHtml(val), "user");
   collectedAnswers[key] = val;
 
-  if (idLower === "survey_type") {
+  if (idLower === "industry") {
+    surveyContext.industry = val;
+    collectedAnswers["industry"] = val;
+  } else if (idLower === "survey_type") {
     const mapped = interpretSurveyTypeAnswer(val);
     surveyContext.survey_type = mapped || "general";
     currentSurveyType = surveyContext.survey_type;
@@ -484,6 +497,7 @@ async function generateSurvey() {
     appendMessage("✨ Creating survey templates…", "bot");
 
     // Make sure collectedAnswers has final context
+    if (surveyContext.industry) collectedAnswers["industry"] = surveyContext.industry;
     if (surveyContext.survey_type) collectedAnswers["survey_type"] = surveyContext.survey_type;
     if (surveyContext.audience) collectedAnswers["audience"] = surveyContext.audience;
     if (surveyContext.purpose) collectedAnswers["purpose"] = surveyContext.purpose;
@@ -491,6 +505,7 @@ async function generateSurvey() {
 
     const res = await apiPost("/generate_survey", {
       user_input: originalUserInput,
+      industry: surveyContext.industry || "",
       survey_type: surveyContext.survey_type || "general",
       target_audience: surveyContext.audience || "",
       survey_purpose: surveyContext.purpose || "",
@@ -656,7 +671,7 @@ generateMoreBtn.addEventListener("click", async () => {
     if (e.key === "Enter" && inp.value.trim()) {
       const area = inp.value.trim();
 
-      const valRes = await apiPost("/validate_input", { text: area, question_id: "purpose" });
+      const valRes = await apiPost("/validate_input", { text: area, question_id: "purpose", industry: surveyContext.industry || "" });
       if (valRes.is_valid === false) {
         appendMessage(escapeHtml(area), "user");
         appendMessage(valRes.message || "⚠️ Invalid focus area.", "bot");
@@ -674,12 +689,15 @@ generateMoreBtn.addEventListener("click", async () => {
       const res = await apiPost("/generate_more_surveys", {
         focus_area: area,
 
-        // main survey type from FIRST API
+        // main survey type & industry from FIRST API
+        industry: surveyContext.industry || "",
         survey_type: surveyContext.survey_type || "general",
+        existing_templates: storedTemplates,
 
         // full context from FIRST API
         context: {
           original_user_input: originalUserInput,
+          detected_industry: surveyContext.industry || "",
           detected_survey_type: surveyContext.survey_type,
           detected_audience: surveyContext.audience,
           detected_purpose: surveyContext.purpose,
@@ -938,9 +956,12 @@ sendBtn.addEventListener("click", async () => {
     try {
       const res = await apiPost("/generate_more_surveys", {
         focus_area: txt,
+        industry: surveyContext.industry || "",
         survey_type: surveyContext.survey_type || "general",
+        existing_templates: storedTemplates,
         context: {
           original_user_input: originalUserInput,
+          detected_industry: surveyContext.industry || "",
           detected_survey_type: surveyContext.survey_type,
           detected_audience: surveyContext.audience,
           detected_purpose: surveyContext.purpose,

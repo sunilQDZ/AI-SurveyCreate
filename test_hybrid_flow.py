@@ -41,7 +41,7 @@ class TestFullBackendAPIEndpoints(unittest.TestCase):
         data = response.get_json()
         surveys = data.get("surveys", [])
         self.assertTrue(len(surveys) >= 1)
-        self.assertEqual(surveys[0]["questions"][0]["scale_type"], "nps")
+        self.assertEqual(surveys[0]["questions"][0]["scale_type"], "csat")
         self.assertEqual(surveys[0]["questions"][-1]["scale_type"], "text")
         print(f"\n[API TEST 3] POST /generate_survey -> 200 OK ({len(surveys)} templates generated)")
 

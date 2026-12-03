@@ -6,7 +6,7 @@ from flask import Blueprint, request, jsonify, current_app
 
 from config import (
     client, OPENAI_MODEL, ALLOWED_SCALE_TYPES,
-    DEFAULT_AUDIENCES, DEFAULT_PURPOSES, DEFAULT_TOUCHPOINTS
+    DEFAULT_INDUSTRIES, DEFAULT_AUDIENCES, DEFAULT_PURPOSES, DEFAULT_TOUCHPOINTS
 )
 from utils.text_helpers import (
     extract_json_array, extract_requested_question_count,
@@ -35,13 +35,30 @@ _SURVEY_TYPE_LABELS = {
     "net promoter score", "customer satisfaction", "customer effort score",
 }
 
+INDUSTRY_MIN_LEN = 2
+INDUSTRY_MAX_LEN = 50
+
 
 def _is_survey_type_label(text: str) -> bool:
-    """Return True if text is a survey methodology name rather than a target audience."""
+    """Return True if text is a survey methodology name rather than a target audience or industry."""
     cleaned = (text or "").strip().lower()
     if not cleaned:
         return False
-    return cleaned in _SURVEY_TYPE_LABELS or normalize_survey_type(cleaned) in {"nps", "csat", "ces", "general"}
+    return cleaned in _SURVEY_TYPE_LABELS
+
+
+def _validate_industry_name(text: str) -> str | None:
+    """Return an error message if industry name is invalid or outside 2-50 chars, else None."""
+    cleaned = (text or "").strip()
+    if len(cleaned) < INDUSTRY_MIN_LEN or len(cleaned) > INDUSTRY_MAX_LEN:
+        return f"⚠️ Industry name must be between {INDUSTRY_MIN_LEN} and {INDUSTRY_MAX_LEN} characters (e.g., Healthcare, E-commerce, Banking, IT)."
+    if cleaned.upper() in {"IT", "HR", "AI", "EV", "PR"}:
+        return None
+    if len(cleaned) == 2 and cleaned.isalpha():
+        return f"⚠️ Please enter a valid industry name between {INDUSTRY_MIN_LEN} and {INDUSTRY_MAX_LEN} characters (e.g., Healthcare, E-commerce, Banking, IT)."
+    if is_greeting_input(cleaned) or is_off_topic_question(cleaned) or is_invalid_input(cleaned) or _is_survey_type_label(cleaned):
+        return f"⚠️ Please enter a valid industry name between {INDUSTRY_MIN_LEN} and {INDUSTRY_MAX_LEN} characters (e.g., Healthcare, E-commerce, Banking, Education)."
+    return None
 
 
 def extract_request_payload(req) -> dict:
@@ -133,6 +150,22 @@ def validate_input():
             "next_options": []
         })
 
+    elif question_id == "industry":
+        ind_err = _validate_industry_name(text)
+        if ind_err:
+            print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
+            save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
+            return jsonify({
+                "is_valid": False,
+                "input": text,
+                "message": ind_err,
+                "question": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
+                "options": DEFAULT_INDUSTRIES,
+                "min_length": INDUSTRY_MIN_LEN,
+                "max_length": INDUSTRY_MAX_LEN,
+            })
+        is_invalid = False
+
     elif question_id == "audience":
         if is_greeting or is_invalid or _is_survey_type_label(text):
             print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
@@ -183,6 +216,7 @@ def validate_input():
     is_valid = not is_invalid
     next_options = []
     if is_valid:
+        ctx_industry = sanitize_string(data.get("industry"))
         ctx_survey_type = sanitize_string(data.get("survey_type"))
         ctx_audience = sanitize_string(data.get("audience"))
         ctx_user_input = (
@@ -194,6 +228,7 @@ def validate_input():
                 survey_type=ctx_survey_type,
                 audience=text,
                 user_input=ctx_user_input,
+                industry=ctx_industry,
             )
         elif question_id == "purpose":
             next_options = generate_dynamic_touchpoints_with_openai(
@@ -201,6 +236,7 @@ def validate_input():
                 audience=ctx_audience,
                 purpose=text,
                 user_input=ctx_user_input,
+                industry=ctx_industry,
             )
 
     print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid={is_valid}")
@@ -231,6 +267,14 @@ def generate_question_flow():
 
     if is_greeting_input(user_input):
         question_flow = [
+            {
+                "id": "industry",
+                "q": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
+                "options": list(DEFAULT_INDUSTRIES),
+                "allow_text_input": True,
+                "min_length": INDUSTRY_MIN_LEN,
+                "max_length": INDUSTRY_MAX_LEN,
+            },
             {
                 "id": "survey_type",
                 "q": "Which type of survey would you like to create?",
@@ -263,6 +307,7 @@ def generate_question_flow():
             "all_detected": False,
             "skip_questions": False,
             "question_flow": question_flow,
+            "detected_industry": None,
             "detected_survey_type": None,
             "detected_audience": None,
             "detected_purpose": None,
@@ -272,6 +317,14 @@ def generate_question_flow():
 
     if is_off_topic_question(user_input) or not is_valid_input_ai(user_input):
         question_flow = [
+            {
+                "id": "industry",
+                "q": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
+                "options": list(DEFAULT_INDUSTRIES),
+                "allow_text_input": True,
+                "min_length": INDUSTRY_MIN_LEN,
+                "max_length": INDUSTRY_MAX_LEN,
+            },
             {
                 "id": "survey_type",
                 "q": "Which type of survey would you like to create?",
@@ -287,6 +340,7 @@ def generate_question_flow():
             "all_detected": False,
             "skip_questions": False,
             "question_flow": question_flow,
+            "detected_industry": None,
             "detected_survey_type": None,
             "detected_audience": None,
             "detected_purpose": None,
@@ -296,6 +350,7 @@ def generate_question_flow():
 
 
     requested_type_raw = normalize_survey_type(data.get("survey_type")) or ""
+    industry_from_payload = (data.get("industry") or "").strip()
     audience_from_payload = (data.get("audience") or "").strip()
     purpose_from_payload = (data.get("purpose") or "").strip()
     touchpoint_from_payload = (data.get("touchpoint") or "").strip()
@@ -316,6 +371,9 @@ def generate_question_flow():
     ai_audience_suggestion = ai_result.get("audience_suggestion")
     ai_touchpoint_suggestion = ai_result.get("touchpoint_suggestion")
 
+    industry = industry_from_payload or None
+    if industry and _validate_industry_name(industry):
+        industry = None
     survey_type = requested_type_raw if requested_type_raw in ["nps", "csat", "ces", "general"] else ai_survey_type
     audience = audience_from_payload or ai_audience
     purpose = purpose_from_payload or ai_purpose
@@ -331,6 +389,8 @@ def generate_question_flow():
     all_detected = bool(survey_type and audience and purpose and touchpoint)
 
     summary_parts = []
+    if industry:
+        summary_parts.append(f"• <b>Industry:</b> {industry}")
     if survey_type:
         summary_parts.append(f"• <b>Survey Type:</b> {survey_type.upper()}")
     if audience:
@@ -343,6 +403,16 @@ def generate_question_flow():
     summary_text = "<br>".join(summary_parts) if summary_parts else ""
 
     question_flow = []
+
+    if not industry:
+        question_flow.append({
+            "id": "industry",
+            "q": f"Kindly enter or select your industry name ({INDUSTRY_MIN_LEN}–{INDUSTRY_MAX_LEN} characters).",
+            "options": list(DEFAULT_INDUSTRIES),
+            "allow_text_input": True,
+            "min_length": INDUSTRY_MIN_LEN,
+            "max_length": INDUSTRY_MAX_LEN,
+        })
 
     if not survey_type:
         question_flow.append({
@@ -363,11 +433,12 @@ def generate_question_flow():
         question_flow.append(aud_q)
 
     if not purpose:
-        if audience:
+        if audience or industry:
             purpose_options = generate_dynamic_purposes_with_openai(
                 survey_type=survey_type or "",
-                audience=audience,
+                audience=audience or "",
                 user_input=user_input,
+                industry=industry or "",
             )
         else:
             purpose_options = list(DEFAULT_PURPOSES)
@@ -379,13 +450,14 @@ def generate_question_flow():
         })
 
     if not touchpoint:
-        if audience or purpose:
+        if audience or purpose or industry:
             touch_options = generate_dynamic_touchpoints_with_openai(
                 survey_type=survey_type or "",
                 audience=audience or "",
                 purpose=purpose or "",
                 user_input=user_input,
-                preferred_suggestion=ai_touchpoint_suggestion or ""
+                preferred_suggestion=ai_touchpoint_suggestion or "",
+                industry=industry or "",
             )
         else:
             touch_options = list(DEFAULT_TOUCHPOINTS)
@@ -417,6 +489,7 @@ def generate_question_flow():
         "skip_questions": all_detected,
         "summary_text": summary_text,
         "question_flow": question_flow,
+        "detected_industry": industry,
         "detected_survey_type": survey_type,
         "detected_audience": audience,
         "detected_purpose": purpose,
@@ -458,6 +531,15 @@ def generate_survey():
         sanitize_string(data.get("touchpoint"))
         or sanitize_string(answers.get("touchpoint"))
     )
+    industry = (
+        sanitize_string(data.get("industry"))
+        or sanitize_string(answers.get("industry"))
+    )
+    if industry:
+        ind_err = _validate_industry_name(industry)
+        if ind_err:
+            return jsonify({"error": "Invalid industry", "message": ind_err}), 400
+
     audience = (
         sanitize_string(data.get("target_audience"))
         or sanitize_string(data.get("audience"))
@@ -533,6 +615,7 @@ Generate 3 distinct, highly tailored survey templates for the topic: "{topic}"
 Target Survey Category: "{survey_type.upper()} Survey Template".
 
 SURVEY CONTEXT (ALL QUESTIONS MUST ALIGN WITH THIS):
+- Target Industry: "{industry or 'General'}"
 - Target Audience: "{audience or 'General users'}"
 - Survey Purpose / Topic: "{purpose or topic}"
 - Primary Touchpoint / Channel: "{touchpoint or 'General experience'}"
@@ -747,6 +830,7 @@ def generate_more_surveys():
         ctx = {}
 
     original_user_input = (ctx.get("original_user_input") or "").strip()
+    detected_industry = (ctx.get("detected_industry") or sanitize_string(data.get("industry")) or "").strip()
     detected_survey_type = (ctx.get("detected_survey_type") or "").strip()
     detected_audience = (ctx.get("detected_audience") or "").strip()
     detected_purpose = (ctx.get("detected_purpose") or "").strip()
@@ -819,6 +903,7 @@ ALREADY GENERATED TEMPLATES (DO NOT REPEAT THESE TITLES OR MIDDLE QUESTIONS):
 You are an elite CX Survey AI Specialist.
 
 CONTEXT FROM FIRST GENERATION:
+- Target Industry: "{detected_industry or 'General'}"
 - Main Survey Topic: "{base_topic}"
 - Target Survey Category: "{survey_type.upper()} Survey Template"
 - Target Audience: "{detected_audience or 'N/A'}"
@@ -906,7 +991,14 @@ OUTPUT FORMAT:
         touchpoint=detected_touchpoint,
     )
 
+    existing_title_set = {et.lower() for et in existing_titles}
+    focus_label = focus_area.strip().title()
     for t in templates:
+        cur_t = (t.get("title") or "").strip()
+        if cur_t.lower() in existing_title_set:
+            approach_part = cur_t.split(":", 1)[-1].strip() if ":" in cur_t else cur_t
+            t["title"] = f"{focus_label}: {approach_part}" if len(focus_label) <= 35 else f"{cur_t} ({focus_label[:25]})"
+        existing_title_set.add((t.get("title") or "").strip().lower())
         t["duration"] = estimate_survey_duration(t.get("questions", []))
 
     print(f"[ACTION: generate_more_surveys] focus_area='{truncate_text_display(focus_area)}' survey_type='{survey_type}' count={len(templates)}")

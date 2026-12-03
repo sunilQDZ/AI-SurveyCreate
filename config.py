@@ -19,6 +19,19 @@ ALLOWED_SCALE_TYPES = [
     "text", "radio", "mcq", "matrix", "file"
 ]
 
+DEFAULT_INDUSTRIES = [
+    "E-commerce & Retail",
+    "Healthcare",
+    "Banking & Finance",
+    "IT & SaaS",
+    "Education",
+    "Hospitality & Travel",
+    "Telecom",
+    "Real Estate",
+    "Manufacturing",
+    "Other",
+]
+
 DEFAULT_AUDIENCES = [
     "Customers",
     "Users",

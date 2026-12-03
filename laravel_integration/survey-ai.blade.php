@@ -312,6 +312,10 @@
                     </div>
                     <div class="modal-body text-start p-4">
                         <div class="mb-3">
+                            <label class="form-label fw-bold small text-secondary">{{ __('Industry') }}</label>
+                            <input type="text" class="form-control" maxlength="50" wire:model.defer="editIndustry" placeholder="{{ __('e.g. Healthcare, E-commerce, IT, Banking') }}">
+                        </div>
+                        <div class="mb-3">
                             <label class="form-label fw-bold small text-secondary">{{ __('Survey Type') }}</label>
                             <select class="form-select" wire:model.defer="editSurveyType">
                                 <option value="nps">NPS</option>

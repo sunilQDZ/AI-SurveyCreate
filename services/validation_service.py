@@ -32,7 +32,8 @@ def is_off_topic_question(text: str) -> bool:
     # Common off-topic question patterns
     off_topic_patterns = [
         r"^(who|what|where|when|why|how)\s+(is|are|was|were|do|does|did|to|can|will|should)\b",
-        r"\b(tell me|weather|capital|president|prime minister|code|script|recipe|sports|movie|song|game|joke|news)\b"
+        r"\b(tell me|weather|capital|president|prime minister|recipe|sports|movie|song|game|joke|news)\b",
+        r"\b(write|debug|fix|generate|python|javascript|java|html|css|sql|source)\s+(a\s+)?(code|script)\b"
     ]
     for pat in off_topic_patterns:
         if re.search(pat, clean):
@@ -87,11 +88,12 @@ def is_invalid_input_heuristic(text: str) -> bool:
         letters_only = re.sub(r"[^a-z]", "", w)
         if not letters_only:
             continue
-        # 4+ consecutive consonants in a single word e.g. "gfhdfjh", "sdgsdh", "segfhdfjh"
-        if re.search(r"[bcdfghjklmnpqrstvwxz]{4,}", letters_only):
+        # 5+ consecutive consonants in a single word e.g. "gfhdfjh", "sdgsdh", "asdfghjkl"
+        # (4 consonants occur naturally in English compounds like "healthcare" -> "lthc")
+        if re.search(r"[bcdfghjklmnpqrstvwxz]{5,}", letters_only):
             return True
-        # 4+ letters with no standard vowels
-        if len(letters_only) >= 4 and not re.search(r"[aeiou]", letters_only) and letters_only not in allowed_vowelless:
+        # 4+ letters with no vowels (including y)
+        if len(letters_only) >= 4 and not re.search(r"[aeiouy]", letters_only) and letters_only not in allowed_vowelless:
             return True
 
     return False
@@ -149,8 +151,10 @@ RULES FOR `is_valid`:
 
 - Set `is_valid` to TRUE if the text is:
   1) A meaningful survey domain topic, requirement, or concept (e.g., "Customer satisfaction", "Mobile app experience", "Café feedback", "Store visit", "Education department").
+  2) Concise 1–4 word English survey purposes, touchpoints, or customer journey steps (e.g., "Returns ease", "Refund speed", "Checkout flow", "Onboarding", "Billing clarity", "Delivery time").
   2) Valid domain short words, acronyms, or common terms (e.g., "nps", "csat", "ces", "app", "web", "pay", "tax", "cx", "ux", "ui", "b2b", "food", "help", "work", "store", "chat", "call").
   3) Any survey refinement or customization instruction (e.g., "i want 7 questions", "add questions about price", "make it shorter", "focus on customer support", "change middle questions").
+  4) English product, portal, or channel names even if they include version numbers or punctuation/symbols (e.g., "API & Billing (v2.0) #1", "Developer Portal @support!").
 
 
 User Input:
