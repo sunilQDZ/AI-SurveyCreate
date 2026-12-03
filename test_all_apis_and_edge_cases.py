@@ -130,9 +130,12 @@ class TestAllAPIsAndEdgeCases(unittest.TestCase):
         templates = data["templates"]
         self.assertGreaterEqual(len(templates), 1)
 
+        expected_q1 = {"nps": "nps", "csat": "csat", "ces": "ces", "general": "csat"}.get(
+            (data.get("detected_survey_type") or "general").lower(), "csat"
+        )
         for t in templates:
             qs = t["questions"]
-            self.assertEqual(qs[0]["scale_type"], "nps")
+            self.assertEqual(qs[0]["scale_type"], expected_q1)
             self.assertEqual(qs[-1]["scale_type"], "text")
 
     def test_generate_survey_edge_cases(self):

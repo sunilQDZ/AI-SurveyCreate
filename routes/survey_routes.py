@@ -14,7 +14,8 @@ from utils.text_helpers import (
     normalize_survey_type
 )
 from services.validation_service import (
-    is_greeting_input, is_invalid_input, is_valid_input_ai, is_off_topic_question
+    is_greeting_input, is_invalid_input, is_valid_input_ai, is_off_topic_question,
+    validate_field_semantic_ai,
 )
 from services.template_engine import (
     enforce_survey_pattern, ensure_template_distinctness, build_fallback_templates,
@@ -49,16 +50,21 @@ def _is_survey_type_label(text: str) -> bool:
 
 
 def _validate_industry_name(text: str) -> str | None:
-    """Return an error message if industry name is invalid or outside 2-50 chars, else None."""
+    """Return a genuine error message if industry name is invalid or outside 2-50 chars, else None."""
     cleaned = (text or "").strip()
     if len(cleaned) < INDUSTRY_MIN_LEN or len(cleaned) > INDUSTRY_MAX_LEN:
         return f"⚠️ Industry name must be between {INDUSTRY_MIN_LEN} and {INDUSTRY_MAX_LEN} characters (e.g., Healthcare, E-commerce, Banking, IT)."
+    if cleaned.lower() in {i.lower() for i in DEFAULT_INDUSTRIES if i.lower() != "other"}:
+        return None
     if cleaned.upper() in {"IT", "HR", "AI", "EV", "PR"}:
         return None
     if len(cleaned) == 2 and cleaned.isalpha():
         return f"⚠️ Please enter a valid industry name between {INDUSTRY_MIN_LEN} and {INDUSTRY_MAX_LEN} characters (e.g., Healthcare, E-commerce, Banking, IT)."
-    if is_greeting_input(cleaned) or is_off_topic_question(cleaned) or is_invalid_input(cleaned) or _is_survey_type_label(cleaned):
-        return f"⚠️ Please enter a valid industry name between {INDUSTRY_MIN_LEN} and {INDUSTRY_MAX_LEN} characters (e.g., Healthcare, E-commerce, Banking, Education)."
+    if _is_survey_type_label(cleaned):
+        return f"⚠️ \"{truncate_text_display(cleaned)}\" is a survey type, not an industry. Please enter a business sector or industry (e.g., Healthcare, E-commerce, Banking, IT)."
+    ok, err_msg = validate_field_semantic_ai(cleaned, "industry")
+    if not ok:
+        return err_msg
     return None
 
 
@@ -125,7 +131,11 @@ def validate_input():
 
     display_text = truncate_text_display(text)
     is_greeting = is_greeting_input(text)
-    is_invalid = not is_valid_input_ai(text) or is_off_topic_question(text)
+    is_invalid = (
+        False
+        if question_id in {"survey_type", "industry", "audience", "purpose", "touchpoint"}
+        else (not is_valid_input_ai(text) or is_off_topic_question(text))
+    )
 
     if question_id == "survey_type":
         normalized_type = normalize_survey_type(text)
@@ -178,41 +188,27 @@ def validate_input():
             })
         is_invalid = False
 
-    elif question_id == "audience":
-        if is_greeting or is_invalid or _is_survey_type_label(text):
-            print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
-            save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
-            return jsonify({
-                "is_valid": False,
-                "input": text,
-                "message": "⚠️ Please select an option below or enter a valid target audience (e.g., Customers, Employees, Students) — not a survey type.",
-                "question": "Who is your target audience for this survey?",
-                "options": DEFAULT_AUDIENCES
-            })
-
-    elif question_id == "purpose":
-        if is_greeting or is_invalid:
-            print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
-            save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
-            return jsonify({
-                "is_valid": False,
-                "input": text,
-                "message": "⚠️ Please enter a specific survey requirement or topic (e.g., Customer Satisfaction, Service Feedback).",
-                "question": "What is the main topic or purpose of this survey?",
-                "options": []
-            })
-
-    elif question_id == "touchpoint":
-        if is_greeting or is_invalid:
-            print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
-            save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
-            return jsonify({
-                "is_valid": False,
-                "input": text,
-                "message": "⚠️ Please select an option below or enter a valid touchpoint or channel (e.g., Website, Mobile App, Store Visit).",
-                "question": "Which touchpoint or channel is this survey primarily about?",
-                "options": DEFAULT_TOUCHPOINTS
-            })
+    elif question_id in {"audience", "purpose", "touchpoint"}:
+        preset_map = {
+            "audience": (DEFAULT_AUDIENCES, "Who is your target audience for this survey?"),
+            "purpose": (DEFAULT_PURPOSES, "What is the main topic or purpose of this survey?"),
+            "touchpoint": (DEFAULT_TOUCHPOINTS, "Which touchpoint or channel is this survey primarily about?"),
+        }
+        defaults, q_prompt = preset_map[question_id]
+        is_preset = text.lower() in {d.lower() for d in defaults if d.lower() != "other"}
+        if not is_preset:
+            ok, field_err = validate_field_semantic_ai(text, question_id)
+            if not ok:
+                print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
+                save_history({"timestamp": datetime.now().isoformat(), "action": "validate_input", "input": text, "question_id": question_id, "is_valid": False})
+                return jsonify({
+                    "is_valid": False,
+                    "input": text,
+                    "message": field_err,
+                    "question": q_prompt,
+                    "options": [] if question_id == "purpose" else defaults,
+                })
+        is_invalid = False
 
     if is_greeting:
         print(f"[ACTION: validate_input] input='{display_text}' question_id='{question_id}' is_valid=False")
@@ -1586,6 +1582,15 @@ def finalize_template():
         "template_id": template_id,
         "path": file_path
     })
+
+
+@survey_bp.errorhandler(openai.OpenAIError)
+def handle_openai_service_error(err):
+    print(f"[ERROR] OpenAI service error in survey_bp: {err}")
+    return jsonify({
+        "error": "Service Unavailable",
+        "message": "Sorry, I encountered an error. Please try again. (Service Unavailable)"
+    }), 503
 
 
 @survey_bp.errorhandler(Exception)

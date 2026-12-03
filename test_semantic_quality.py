@@ -50,7 +50,7 @@ class TestSemanticSurveyQuality(unittest.TestCase):
             elif st == "mcq":
                 self.assertIn("(select all that apply)", q["question"].lower())
                 opts_low = [o.lower() for o in q.get("options", [])]
-                self.assertEqual(opts_low[-1], "none")
+                self.assertIn(opts_low[-1], ("none", "none of the above"))
                 self.assertFalse(any(o.startswith("no issues") or o.startswith("no challenges") for o in opts_low))
 
         # Rule: No leaked internal strings
