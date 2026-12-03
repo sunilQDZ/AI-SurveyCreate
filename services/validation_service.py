@@ -234,10 +234,10 @@ _FIELD_RULES = {
 }
 
 _FIELD_DEFAULT_GUIDANCE = {
-    "industry": "Please enter an industry (e.g., Healthcare, Banking, IT).",
-    "audience": "Please enter an audience (e.g., Customers, Patients, Employees).",
-    "purpose": "Please enter a purpose (e.g., Onboarding, Refund Speed).",
-    "touchpoint": "Please enter a touchpoint (e.g., Mobile App, Website).",
+    "industry": "Please enter a valid industry name.",
+    "audience": "Please enter a valid target audience.",
+    "purpose": "Please enter a valid survey purpose.",
+    "touchpoint": "Please enter a valid touchpoint or channel.",
 }
 
 

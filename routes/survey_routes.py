@@ -252,7 +252,7 @@ def validate_input():
     return jsonify({
         "is_valid": is_valid,
         "input": text,
-        "message": None if is_valid else f"⚠️ \"{display_text}\" is not a valid survey topic or requirement. Please enter a meaningful input.",
+        "message": None if is_valid else f"⚠️ \"{display_text}\" is not a valid survey topic. Please enter a meaningful input.",
         "question": None,
         "options": [],
         "next_options": next_options,
@@ -344,7 +344,7 @@ def generate_question_flow():
         save_history({"timestamp": datetime.now().isoformat(), "action": "generate_question_flow", "user_input": user_input, "is_invalid": True})
         return jsonify({
             "is_invalid": True,
-            "invalid_message": f"⚠️ \"{display_input}\" is not a valid survey topic or requirement. Please provide a clear survey requirement (e.g., Customer Satisfaction, Laptop Repair, Mobile App Experience).",
+            "invalid_message": f"⚠️ \"{display_input}\" is not a valid survey topic. Please enter a clear survey requirement.",
             "all_detected": False,
             "skip_questions": False,
             "question_flow": question_flow,
@@ -591,7 +591,7 @@ def generate_survey():
         elif user_input and is_invalid_input(user_input):
             return jsonify({
                 "error": "Invalid input",
-                "message": f"⚠️ \"{display_input}\" is not a valid survey topic or requirement. Please enter a clear requirement (e.g., Customer Satisfaction, Laptop Repair, Pricing)."
+                "message": f"⚠️ \"{display_input}\" is not a valid survey topic. Please enter a clear survey requirement."
             }), 400
 
 
